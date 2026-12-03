@@ -1,0 +1,808 @@
+import { store, formatTaipei, formatResultCopy } from "./store.js";
+import {
+  TOKEN_HELP_URL,
+  fetchRemoteContent,
+  isNewerRemote,
+  publishContent,
+  successMessage,
+  formatPublishedAtDisplay,
+} from "./publish.js";
+import {
+  GAMES,
+  mountGame,
+  iconSvg,
+  settingsFormHtml,
+  bindSettingsExtras,
+  readSettingsForm,
+  haptic,
+  escapeHtml,
+} from "./games.js";
+
+const view = document.getElementById("view");
+const titleEl = document.getElementById("title");
+const subtitleEl = document.getElementById("subtitle");
+const backBtn = document.getElementById("btn-back");
+const extraBtn = document.getElementById("btn-extra");
+const toastEl = document.getElementById("toast");
+const modalRoot = document.getElementById("modal-root");
+
+let currentGameId = null;
+let toastTimer = 0;
+
+function parseRoute() {
+  const raw = (location.hash || "#/").replace(/^#/, "") || "/";
+  const parts = raw.split("/").filter(Boolean);
+  if (!parts.length) return { name: "home" };
+  if (parts[0] === "game" && parts[1]) return { name: "game", id: parts[1] };
+  if (parts[0] === "pools" && parts[1]) return { name: "pool", id: parts[1] };
+  if (parts[0] === "pools") return { name: "pools" };
+  if (parts[0] === "history") return { name: "history" };
+  if (parts[0] === "data") return { name: "data" };
+  if (parts[0] === "owner") return { name: "owner" };
+  return { name: "home" };
+}
+
+function go(path) {
+  location.hash = path.startsWith("#") ? path : `#${path}`;
+}
+
+let remoteInfo = null;
+let checkingRemote = false;
+
+function toast(message, duration = 1800) {
+  toastEl.hidden = false;
+  toastEl.textContent = message;
+  requestAnimationFrame(() => toastEl.classList.add("show"));
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    toastEl.classList.remove("show");
+    window.setTimeout(() => {
+      toastEl.hidden = true;
+    }, 220);
+  }, duration);
+}
+
+function notice({ title, body }) {
+  confirm({ title, body, ok: "好", hideCancel: true });
+}
+
+function hasContentUpdate() {
+  return isNewerRemote(remoteInfo, store.getContentMeta());
+}
+
+async function checkRemoteContent({ silent = true } = {}) {
+  if (checkingRemote) return remoteInfo;
+  checkingRemote = true;
+  try {
+    remoteInfo = await fetchRemoteContent({ cacheBust: true });
+    updateContentBadge();
+    return remoteInfo;
+  } catch (err) {
+    if (!silent) toast(err.message || "檢查更新失敗", 2600);
+    return null;
+  } finally {
+    checkingRemote = false;
+  }
+}
+
+function updateContentBadge() {
+  const badge = document.querySelector("[data-update-badge]");
+  if (!badge) return;
+  const newer = hasContentUpdate();
+  badge.hidden = !newer;
+  const row = document.querySelector("[data-act=update-content]");
+  if (row) row.classList.toggle("has-update", newer);
+}
+
+function confirmApplyRemote(payload) {
+  const when = formatPublishedAtDisplay(payload.publishedAt);
+  confirm({
+    title: "用線上題庫覆蓋？",
+    body: `將用第 ${payload.version} 版（發布於 ${when}）覆蓋這台裝置的題庫與遊戲設定。本機的抽獎紀錄會保留，已開始的戳格子或大富翁棋盤會重排。`,
+    ok: "更新題庫",
+    onOk: () => {
+      try {
+        const meta = store.applyRemoteContent(payload);
+        remoteInfo = payload;
+        toast(`已更新為第 ${meta.version} 版`, 2200);
+        render();
+      } catch (err) {
+        toast(err.message || "更新失敗", 2600);
+      }
+    },
+  });
+}
+
+async function handleUpdateContent() {
+  const payload = remoteInfo || (await checkRemoteContent({ silent: false }));
+  if (!payload) return;
+  const meta = store.getContentMeta();
+  if (!isNewerRemote(payload, meta) && Number(payload.version) === Number(meta.version)) {
+    confirm({
+      title: "題庫已是最新？",
+      body: `線上目前也是第 ${payload.version} 版（${formatPublishedAtDisplay(payload.publishedAt)}）。仍要重新下載並覆蓋這台裝置的題庫嗎？`,
+      ok: "仍要更新",
+      onOk: () => confirmApplyRemote(payload),
+    });
+    return;
+  }
+  confirmApplyRemote(payload);
+}
+
+async function copyText(text) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      toast("已複製，可以貼到 Teams");
+      return true;
+    }
+  } catch {
+    // fallback
+  }
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.left = "-9999px";
+  document.body.appendChild(area);
+  area.select();
+  try {
+    document.execCommand("copy");
+    toast("已複製，可以貼到 Teams");
+    return true;
+  } catch {
+    toast("複製失敗，請手動選取文字");
+    return false;
+  } finally {
+    area.remove();
+  }
+}
+
+function closeModal() {
+  modalRoot.innerHTML = "";
+}
+
+function confirm({ title, body, ok = "確定", danger = false, onOk, hideCancel = false }) {
+  modalRoot.innerHTML = `
+    <div class="backdrop" data-close></div>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
+      <h2 id="dlg-title">${escapeHtml(title)}</h2>
+      <p>${escapeHtml(body)}</p>
+      <div class="stack">
+        <button type="button" class="btn ${danger ? "btn-danger" : "btn-primary"} btn-block" data-ok>${escapeHtml(
+          ok
+        )}</button>
+        ${hideCancel ? "" : '<button type="button" class="btn btn-ghost btn-block" data-close>取消</button>'}
+      </div>
+    </div>`;
+  modalRoot.querySelectorAll("[data-close]").forEach((el) => el.addEventListener("click", closeModal));
+  modalRoot.querySelector("[data-ok]").addEventListener("click", () => {
+    closeModal();
+    onOk?.();
+  });
+}
+
+function openSettings(gameId) {
+  modalRoot.innerHTML = `
+    <div class="backdrop" data-close></div>
+    <div class="sheet" role="dialog" aria-modal="true">
+      <div class="sheet-handle"></div>
+      <h2>遊戲設定</h2>
+      <form id="settings-form">${settingsFormHtml(gameId)}</form>
+      <div class="stack">
+        <button type="button" class="btn btn-primary btn-block" data-save>儲存設定</button>
+        <button type="button" class="btn btn-ghost btn-block" data-close>取消</button>
+      </div>
+    </div>`;
+  const sheet = modalRoot.querySelector(".sheet");
+  bindSettingsExtras(sheet);
+  modalRoot.querySelectorAll("[data-close]").forEach((el) => el.addEventListener("click", closeModal));
+  modalRoot.querySelector("[data-save]").addEventListener("click", () => {
+    const patch = readSettingsForm(gameId, sheet);
+    store.setGameSettings(gameId, patch);
+    if (gameId === "grid") store.setGridState(null);
+    if (gameId === "board") store.setBoardState(null);
+    closeModal();
+    haptic(10);
+    toast("設定已儲存");
+    render();
+  });
+}
+
+function setChrome(opts) {
+  titleEl.textContent = opts.title;
+  if (opts.subtitle) {
+    subtitleEl.hidden = false;
+    subtitleEl.textContent = opts.subtitle;
+  } else {
+    subtitleEl.hidden = true;
+    subtitleEl.textContent = "";
+  }
+  backBtn.hidden = !opts.back;
+  extraBtn.hidden = !opts.extraLabel;
+  extraBtn.setAttribute("aria-label", opts.extraLabel || "設定");
+  extraBtn.onclick = opts.onExtra || null;
+}
+
+function renderHome() {
+  setChrome({ title: "任務遊戲盒" });
+  const meta = store.getContentMeta();
+  const versionLine = `目前：第 ${meta.version} 版・${formatPublishedAtDisplay(meta.publishedAt)}`;
+  const standalone =
+    window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+  const isApple = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const hideTip = localStorage.getItem("task-game-box-hide-install") === "1";
+  const tip =
+    !standalone && !hideTip
+      ? `<aside class="install-tip">
+          <h3>放到手機主畫面</h3>
+          ${
+            isApple
+              ? `<p>用 Safari 打開這個頁面後：</p>
+                 <ol>
+                   <li>點分享按鈕（方塊加向上箭頭）</li>
+                   <li>選「加入主畫面」</li>
+                   <li>以後從圖示打開，就會像 App 一樣全螢幕使用</li>
+                 </ol>`
+              : `<p>用瀏覽器選單的「加入主畫面」或「安裝應用程式」，就可以離線從桌面開啟。</p>`
+          }
+          <button type="button" class="btn btn-ghost" data-act="hide-tip">先不要顯示</button>
+        </aside>`
+      : "";
+
+  view.innerHTML = `
+    <section class="home-hero">
+      <div class="home-kicker">Game Hub</div>
+      <h2>選一個遊戲，抽出今天的任務</h2>
+      <p>題庫可以自己改，遊戲之間也能混著用。</p>
+    </section>
+    <section class="game-grid">
+      ${GAMES.map(
+        (game) => `<button type="button" class="game-card" data-game="${game.id}">
+          <span class="game-icon">${iconSvg(game.id)}</span>
+          <h3>${escapeHtml(game.name)}</h3>
+          <p>${escapeHtml(game.desc)}</p>
+          <span class="tag">${escapeHtml(game.typeLabel)}</span>
+        </button>`
+      ).join("")}
+    </section>
+    <section class="home-actions">
+      <button type="button" class="action-row update-row" data-act="update-content">
+        <span class="action-ico">${iconSvg("data")}</span>
+        <span class="grow"><strong>更新題庫 <span class="badge" data-update-badge hidden>有新題庫</span></strong>
+        <span>${escapeHtml(versionLine)}</span></span>
+      </button>
+      <button type="button" class="action-row" data-go="#/pools">
+        <span class="action-ico">${iconSvg("pools")}</span>
+        <span class="grow"><strong>題庫管理</strong><span>新增、改寫或調整權重</span></span>
+      </button>
+      <button type="button" class="action-row" data-go="#/history">
+        <span class="action-ico">${iconSvg("history")}</span>
+        <span class="grow"><strong>歷史紀錄</strong><span>最近抽出的結果，可複製貼上</span></span>
+      </button>
+      <button type="button" class="action-row" data-go="#/data">
+        <span class="action-ico">${iconSvg("data")}</span>
+        <span class="grow"><strong>匯出／匯入</strong><span>用 JSON 在不同裝置間搬移資料</span></span>
+      </button>
+    </section>
+    ${tip}`;
+
+  view.querySelectorAll("[data-game]").forEach((btn) => {
+    btn.addEventListener("click", () => go(`/game/${btn.dataset.game}`));
+  });
+  view.querySelectorAll("[data-go]").forEach((btn) => {
+    btn.addEventListener("click", () => go(btn.dataset.go));
+  });
+  view.querySelector("[data-act=hide-tip]")?.addEventListener("click", () => {
+    localStorage.setItem("task-game-box-hide-install", "1");
+    renderHome();
+  });
+  view.querySelector("[data-act=update-content]")?.addEventListener("click", () => {
+    handleUpdateContent();
+  });
+  updateContentBadge();
+}
+
+function renderPools() {
+  setChrome({ title: "題庫管理", back: true });
+  const pools = store.getPools();
+  view.innerHTML = `
+    <div class="section-head">
+      <h2>共 ${pools.length} 個題庫</h2>
+      <button type="button" class="btn btn-primary" data-act="add">新增題庫</button>
+    </div>
+    <p class="hint">遊戲設定裡可以勾選一個或多個題庫來混合使用。</p>
+    <div class="list">
+      ${pools
+        .map(
+          (pool) => `<button type="button" class="list-item" data-id="${escapeHtml(pool.id)}">
+            <span class="grow"><strong>${escapeHtml(pool.name)}</strong>
+            <span class="meta">${pool.items.length} 則項目</span></span>
+            <span class="faint">編輯</span>
+          </button>`
+        )
+        .join("")}
+    </div>`;
+  view.querySelectorAll("[data-id]").forEach((btn) => {
+    btn.addEventListener("click", () => go(`/pools/${btn.dataset.id}`));
+  });
+  view.querySelector("[data-act=add]").addEventListener("click", () => {
+    openPrompt({
+      title: "新增題庫",
+      label: "題庫名稱",
+      value: "",
+      ok: "建立",
+      onOk: (name) => {
+        const pool = store.createPool(name);
+        toast("已新增題庫");
+        go(`/pools/${pool.id}`);
+      },
+    });
+  });
+}
+
+function openPrompt({ title, label, value, ok, type = "text", onOk }) {
+  modalRoot.innerHTML = `
+    <div class="backdrop" data-close></div>
+    <div class="dialog" role="dialog" aria-modal="true">
+      <h2>${escapeHtml(title)}</h2>
+      <form>
+        <div class="field">
+          <label for="prompt-input">${escapeHtml(label)}</label>
+          <input id="prompt-input" type="${type}" value="${escapeHtml(value ?? "")}" ${
+            type === "number" ? 'min="1" step="1"' : ""
+          } />
+        </div>
+        <div class="stack">
+          <button type="submit" class="btn btn-primary btn-block">${escapeHtml(ok)}</button>
+          <button type="button" class="btn btn-ghost btn-block" data-close>取消</button>
+        </div>
+      </form>
+    </div>`;
+  const input = modalRoot.querySelector("#prompt-input");
+  const form = modalRoot.querySelector("form");
+  input.focus();
+  input.select();
+  modalRoot.querySelectorAll("[data-close]").forEach((el) => el.addEventListener("click", closeModal));
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const next = input.value.trim();
+    if (!next) {
+      input.focus();
+      return;
+    }
+    closeModal();
+    onOk(next);
+  });
+}
+
+function renderPool(id) {
+  const pool = store.getPool(id);
+  if (!pool) {
+    setChrome({ title: "題庫", back: true });
+    view.innerHTML = `<div class="empty">找不到這個題庫。</div>`;
+    return;
+  }
+  setChrome({
+    title: pool.name,
+    subtitle: `${pool.items.length} 則項目`,
+    back: true,
+    extraLabel: "更多",
+    onExtra: () => openPoolMenu(pool),
+  });
+  view.innerHTML = `
+    <p class="hint">權重愈高，被抽到的機會愈大。預設為 1。</p>
+    <div class="list" data-list></div>
+    <div class="stack" style="margin-top:16px">
+      <button type="button" class="btn btn-primary btn-block" data-act="add">新增項目</button>
+    </div>`;
+  const list = view.querySelector("[data-list]");
+  if (!pool.items.length) {
+    list.innerHTML = `<div class="empty">還沒有項目，先加一則吧。</div>`;
+  } else {
+    pool.items.forEach((item) => {
+      const row = document.createElement("div");
+      row.className = "item-edit";
+      row.innerHTML = `
+        <span class="grow"><strong>${escapeHtml(item.text)}</strong></span>
+        <span class="weight-chip">×${item.weight}</span>
+        <button type="button" class="icon-tiny" data-edit aria-label="編輯">✎</button>
+        <button type="button" class="icon-tiny" data-del aria-label="刪除">✕</button>`;
+      row.querySelector("[data-edit]").addEventListener("click", () => editItem(pool, item));
+      row.querySelector("[data-del]").addEventListener("click", () => {
+        confirm({
+          title: "刪除這則項目？",
+          body: item.text,
+          ok: "刪除",
+          danger: true,
+          onOk: () => {
+            store.deleteItem(pool.id, item.id);
+            toast("已刪除");
+            render();
+          },
+        });
+      });
+      list.appendChild(row);
+    });
+  }
+  view.querySelector("[data-act=add]").addEventListener("click", () => editItem(pool, null));
+}
+
+function openPoolMenu(pool) {
+  modalRoot.innerHTML = `
+    <div class="backdrop" data-close></div>
+    <div class="sheet" role="dialog" aria-modal="true">
+      <div class="sheet-handle"></div>
+      <h2>${escapeHtml(pool.name)}</h2>
+      <div class="stack">
+        <button type="button" class="btn btn-block" data-act="rename">重新命名</button>
+        <button type="button" class="btn btn-danger btn-block" data-act="delete">刪除題庫</button>
+        <button type="button" class="btn btn-ghost btn-block" data-close>取消</button>
+      </div>
+    </div>`;
+  modalRoot.querySelectorAll("[data-close]").forEach((el) => el.addEventListener("click", closeModal));
+  modalRoot.querySelector("[data-act=rename]").addEventListener("click", () => {
+    closeModal();
+    openPrompt({
+      title: "重新命名",
+      label: "題庫名稱",
+      value: pool.name,
+      ok: "儲存",
+      onOk: (name) => {
+        store.renamePool(pool.id, name);
+        toast("已更新名稱");
+        render();
+      },
+    });
+  });
+  modalRoot.querySelector("[data-act=delete]").addEventListener("click", () => {
+    closeModal();
+    confirm({
+      title: "刪除整個題庫？",
+      body: `「${pool.name}」裡的項目會一併刪除，而且無法復原。`,
+      ok: "刪除題庫",
+      danger: true,
+      onOk: () => {
+        store.deletePool(pool.id);
+        toast("已刪除題庫");
+        go("/pools");
+      },
+    });
+  });
+}
+
+function editItem(pool, item) {
+  modalRoot.innerHTML = `
+    <div class="backdrop" data-close></div>
+    <div class="dialog" role="dialog" aria-modal="true">
+      <h2>${item ? "編輯項目" : "新增項目"}</h2>
+      <form>
+        <div class="field">
+          <label for="item-text">內容</label>
+          <input id="item-text" type="text" maxlength="80" value="${escapeHtml(item?.text || "")}" placeholder="例如：深蹲" />
+        </div>
+        <div class="field">
+          <label for="item-weight">權重（選填，預設 1）</label>
+          <input id="item-weight" type="number" min="1" step="1" value="${item?.weight ?? 1}" />
+        </div>
+        <div class="stack">
+          <button type="submit" class="btn btn-primary btn-block">儲存</button>
+          <button type="button" class="btn btn-ghost btn-block" data-close>取消</button>
+        </div>
+      </form>
+    </div>`;
+  const textInput = modalRoot.querySelector("#item-text");
+  const weightInput = modalRoot.querySelector("#item-weight");
+  textInput.focus();
+  modalRoot.querySelectorAll("[data-close]").forEach((el) => el.addEventListener("click", closeModal));
+  modalRoot.querySelector("form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const text = textInput.value.trim();
+    const weight = Number(weightInput.value) || 1;
+    if (!text) {
+      textInput.focus();
+      return;
+    }
+    if (item) store.updateItem(pool.id, item.id, { text, weight });
+    else store.addItem(pool.id, text, weight);
+    closeModal();
+    toast("已儲存");
+    render();
+  });
+}
+
+function renderHistory() {
+  setChrome({
+    title: "歷史紀錄",
+    back: true,
+    extraLabel: store.getHistory().length ? "清空" : undefined,
+    onExtra: store.getHistory().length
+      ? () =>
+          confirm({
+            title: "清空歷史紀錄？",
+            body: "只會清掉抽獎紀錄，題庫不會受影響。",
+            ok: "清空",
+            danger: true,
+            onOk: () => {
+              store.clearHistory();
+              toast("已清空");
+              render();
+            },
+          })
+      : null,
+  });
+  const history = store.getHistory();
+  if (!history.length) {
+    view.innerHTML = `<div class="empty">還沒有紀錄。玩一次遊戲後，結果會出現在這裡。</div>`;
+    return;
+  }
+  view.innerHTML = `<div class="list"></div>`;
+  const list = view.querySelector(".list");
+  history.forEach((entry) => {
+    const card = document.createElement("article");
+    card.className = "history-item";
+    card.innerHTML = `
+      <div class="when">${escapeHtml(entry.gameName)}・${escapeHtml(formatTaipei(entry.ts))}</div>
+      <div class="body">${escapeHtml(entry.text)}</div>
+      <button type="button" class="btn btn-block">複製結果</button>`;
+    card.querySelector("button").addEventListener("click", () => copyText(formatResultCopy(entry)));
+    list.appendChild(card);
+  });
+}
+
+function renderData() {
+  setChrome({ title: "匯出／匯入", back: true });
+  const json = store.exportJSON();
+  view.innerHTML = `
+    <h2 class="section-head" style="display:block">匯出</h2>
+    <p class="hint">把下面的 JSON 複製起來，到另一台裝置貼上即可還原題庫、設定與紀錄。</p>
+    <div class="field">
+      <textarea id="export-box" readonly>${escapeHtml(json)}</textarea>
+    </div>
+    <div class="stack">
+      <button type="button" class="btn btn-primary btn-block" data-act="copy">複製全部 JSON</button>
+    </div>
+    <h2 style="margin:28px 0 8px;font-size:1.05rem">匯入</h2>
+    <p class="hint">貼上先前匯出的內容。匯入後會覆蓋目前這台裝置上的資料。</p>
+    <div class="field">
+      <textarea id="import-box" placeholder="在這裡貼上 JSON"></textarea>
+    </div>
+    <div class="stack">
+      <button type="button" class="btn btn-primary btn-block" data-act="import">匯入並覆蓋</button>
+      <button type="button" class="btn btn-danger btn-block" data-act="reset">恢復示範題庫</button>
+    </div>
+    <p class="owner-entry"><button type="button" class="linkish" data-act="owner">主人模式</button></p>`;
+  view.querySelector("[data-act=copy]").addEventListener("click", () => {
+    copyText(document.getElementById("export-box").value);
+  });
+  view.querySelector("[data-act=import]").addEventListener("click", () => {
+    const text = document.getElementById("import-box").value.trim();
+    if (!text) {
+      toast("請先貼上 JSON");
+      return;
+    }
+    confirm({
+      title: "用匯入資料覆蓋？",
+      body: "目前的題庫、遊戲設定與歷史紀錄都會被取代。",
+      ok: "匯入",
+      danger: true,
+      onOk: () => {
+        try {
+          store.importJSON(text);
+          toast("匯入完成");
+          render();
+        } catch (err) {
+          toast(err.message || "匯入失敗");
+        }
+      },
+    });
+  });
+  view.querySelector("[data-act=owner]").addEventListener("click", () => go("/owner"));
+  view.querySelector("[data-act=reset]").addEventListener("click", () => {
+    confirm({
+      title: "恢復示範題庫？",
+      body: "會清掉你改過的題庫與紀錄，回到一開始的範例內容。",
+      ok: "恢復",
+      danger: true,
+      onOk: () => {
+        store.resetToDefault();
+        toast("已恢復示範內容");
+        render();
+      },
+    });
+  });
+}
+
+function renderGame(id) {
+  const game = GAMES.find((g) => g.id === id);
+  if (!game) {
+    setChrome({ title: "遊戲", back: true });
+    view.innerHTML = `<div class="empty">找不到這個遊戲。</div>`;
+    return;
+  }
+  currentGameId = id;
+  setChrome({
+    title: game.name,
+    subtitle: game.typeLabel,
+    back: true,
+    extraLabel: "遊戲設定",
+    onExtra: () => openSettings(id),
+  });
+  view.innerHTML = "";
+  mountGame(id, view, {
+    openSettings: () => openSettings(id),
+    confirm,
+    toast,
+    copyResult: (entry) => copyText(formatResultCopy(entry)),
+    onResult: () => {},
+  });
+}
+
+function render() {
+  closeModal();
+  currentGameId = null;
+  const route = parseRoute();
+  if (route.name === "game") renderGame(route.id);
+  else if (route.name === "pools") renderPools();
+  else if (route.name === "pool") renderPool(route.id);
+  else if (route.name === "history") renderHistory();
+  else if (route.name === "data") renderData();
+  else if (route.name === "owner") renderOwner();
+  else renderHome();
+  window.scrollTo(0, 0);
+}
+
+backBtn.addEventListener("click", () => {
+  const route = parseRoute();
+  if (route.name === "pool") go("/pools");
+  else if (route.name === "owner") go("/data");
+  else if (history.length > 1) history.back();
+  else go("/");
+});
+
+function renderOwner() {
+  setChrome({ title: "主人模式", back: true });
+  const cfg = store.getOwnerConfig();
+  view.innerHTML = `
+    <p class="hint">在這台裝置發布題庫到 GitHub，另一台手機按「更新題庫」就會拿到最新版本。權杖只存在這台裝置，不會匯出，也不會送到其他地方。</p>
+    <ol class="help-list">
+      <li>到 <a href="${TOKEN_HELP_URL}" target="_blank" rel="noopener noreferrer">GitHub 建立 fine-grained 權杖</a>。</li>
+      <li>Repository access 選 <strong>Only select repositories</strong>，只勾 <strong>GA-box-0319</strong>。</li>
+      <li>Permissions 裡把 <strong>Contents</strong> 設成 <strong>Read and write</strong>，其他不用開。</li>
+      <li>產生後貼到下面，再按「發布題庫」。</li>
+    </ol>
+    <div class="field">
+      <label for="owner-token">GitHub 權杖</label>
+      <input id="owner-token" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…" value="${escapeHtml(cfg.token)}" />
+    </div>
+    <div class="field">
+      <label for="owner-name">擁有者</label>
+      <input id="owner-name" type="text" spellcheck="false" value="${escapeHtml(cfg.owner)}" />
+    </div>
+    <div class="field">
+      <label for="owner-repo">專案名稱</label>
+      <input id="owner-repo" type="text" spellcheck="false" value="${escapeHtml(cfg.repo)}" />
+    </div>
+    <div class="field">
+      <label for="owner-branch">分支</label>
+      <input id="owner-branch" type="text" spellcheck="false" value="${escapeHtml(cfg.branch)}" />
+    </div>
+    <div class="stack">
+      <button type="button" class="btn btn-primary btn-block" data-act="save">儲存設定</button>
+      <button type="button" class="btn btn-primary btn-block" data-act="publish">發布題庫</button>
+      <button type="button" class="btn btn-ghost btn-block" data-act="clear-token">清除權杖</button>
+    </div>
+    <p class="faint">發布後，GitHub Pages 大約需要 1–2 分鐘才會更新。若不想設定權杖，也可以到「匯出／匯入」複製 JSON 作為備用。</p>`;
+
+  const readForm = () => ({
+    token: view.querySelector("#owner-token").value.trim(),
+    owner: view.querySelector("#owner-name").value.trim(),
+    repo: view.querySelector("#owner-repo").value.trim(),
+    branch: view.querySelector("#owner-branch").value.trim(),
+  });
+
+  view.querySelector("[data-act=save]").addEventListener("click", () => {
+    store.setOwnerConfig(readForm());
+    toast("已儲存在這台裝置");
+  });
+  view.querySelector("[data-act=clear-token]").addEventListener("click", () => {
+    store.clearOwnerToken();
+    view.querySelector("#owner-token").value = "";
+    toast("已清除權杖");
+  });
+  view.querySelector("[data-act=publish]").addEventListener("click", async () => {
+    const form = readForm();
+    store.setOwnerConfig(form);
+    const btn = view.querySelector("[data-act=publish]");
+    btn.disabled = true;
+    btn.textContent = "發布中…";
+    try {
+      const result = await publishContent({
+        ...form,
+        pools: store.getPools(),
+        gameSettings: store.get().gameSettings,
+      });
+      store.setContentMeta({ version: result.version, publishedAt: result.publishedAt });
+      remoteInfo = result.payload;
+      notice({ title: "發布成功", body: successMessage(result) });
+    } catch (err) {
+      notice({ title: "發布失敗", body: err.message || "發布失敗，請稍後再試。" });
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "發布題庫";
+    }
+  });
+}
+
+function bindTitleOwnerEntry() {
+  let timer = 0;
+  const start = () => {
+    if (parseRoute().name !== "home") return;
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => {
+      haptic(18);
+      go("/owner");
+    }, 700);
+  };
+  const cancel = () => window.clearTimeout(timer);
+  titleEl.addEventListener("pointerdown", start);
+  titleEl.addEventListener("pointerup", cancel);
+  titleEl.addEventListener("pointerleave", cancel);
+  titleEl.addEventListener("pointercancel", cancel);
+}
+
+function showUpdateBanner(worker) {
+  const bar = document.getElementById("sw-banner");
+  const btn = document.getElementById("sw-banner-btn");
+  if (!bar || !btn) return;
+  bar.hidden = false;
+  btn.onclick = () => {
+    try {
+      worker?.postMessage?.({ type: "SKIP_WAITING" });
+    } catch {
+      // ignore
+    }
+    window.location.reload();
+  };
+}
+
+function registerServiceWorker() {
+  if (!("serviceWorker" in navigator)) return;
+  window.addEventListener("load", () => {
+    navigator.serviceWorker
+      .register("./sw.js", { scope: "./" })
+      .then((reg) => {
+        if (reg.waiting) showUpdateBanner(reg.waiting);
+        reg.addEventListener("updatefound", () => {
+          const installing = reg.installing;
+          if (!installing) return;
+          installing.addEventListener("statechange", () => {
+            if (installing.state === "installed" && navigator.serviceWorker.controller) {
+              showUpdateBanner(reg.waiting || installing);
+            }
+          });
+        });
+      })
+      .catch(() => {});
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      showUpdateBanner(navigator.serviceWorker.controller);
+    });
+  });
+}
+
+window.addEventListener("hashchange", render);
+if (document.readyState === "loading") {
+  window.addEventListener("DOMContentLoaded", () => {
+    bindTitleOwnerEntry();
+    render();
+    checkRemoteContent({ silent: true });
+  });
+} else {
+  bindTitleOwnerEntry();
+  render();
+  checkRemoteContent({ silent: true });
+}
+
+registerServiceWorker();
+
+export { go, toast, copyText, render };

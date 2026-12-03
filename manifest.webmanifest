@@ -1,0 +1,26 @@
+{
+  "name": "任務遊戲盒",
+  "short_name": "任務遊戲盒",
+  "description": "把任務放進轉盤、抽卡、戳格子等小遊戲，抽出今天要做的事。",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#100a16",
+  "theme_color": "#100a16",
+  "lang": "zh-Hant",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

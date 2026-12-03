@@ -1,0 +1,952 @@
+import {
+  store,
+  weightedPick,
+  weightedBag,
+  shuffle,
+  composeSlotResult,
+  mapDiceToItem,
+} from "./store.js";
+
+export const GAMES = [
+  {
+    id: "wheel",
+    name: "轉盤",
+    type: 1,
+    typeLabel: "第 1 類・抽出一項",
+    desc: "轉動轉盤，停在哪格就做哪項",
+  },
+  {
+    id: "cards",
+    name: "抽卡",
+    type: 1,
+    typeLabel: "第 1 類・抽出一項",
+    desc: "從洗好的牌堆翻出一張",
+  },
+  {
+    id: "grid",
+    name: "戳格子",
+    type: 1,
+    typeLabel: "第 1 類・抽出一項",
+    desc: "點開格子揭曉任務，開過的會留下",
+  },
+  {
+    id: "box",
+    name: "開盲盒",
+    type: 1,
+    typeLabel: "第 1 類・抽出一項",
+    desc: "選一個盒子打開，看看裡面是什麼",
+  },
+  {
+    id: "dice",
+    name: "骰子",
+    type: 2,
+    typeLabel: "第 2 類・擲點組合",
+    desc: "擲一或兩顆骰，對應編號或當作倍率",
+  },
+  {
+    id: "slots",
+    name: "老虎機",
+    type: 2,
+    typeLabel: "第 2 類・擲點組合",
+    desc: "三欄分別抽出動作、次數與附加條件",
+  },
+  {
+    id: "board",
+    name: "大富翁",
+    type: 2,
+    typeLabel: "第 2 類・擲點組合",
+    desc: "擲骰前進，停在哪一格就做那一格",
+  },
+];
+
+export function haptic(pattern = 12) {
+  try {
+    if (typeof navigator !== "undefined" && navigator.vibrate) {
+      navigator.vibrate(pattern);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function iconSvg(id) {
+  const icons = {
+    wheel:
+      '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17M3.5 12h17M6.2 6.2l11.6 11.6M17.8 6.2 6.2 17.8"/><circle cx="12" cy="12" r="2" fill="currentColor"/></svg>',
+    cards:
+      '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="7" y="4" width="11" height="15" rx="2"/><path d="M6 7c-1.4.4-2 1.4-2 3v8a2 2 0 0 0 2 2h8"/></svg>',
+    grid:
+      '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 12h16M12 4v16"/></svg>',
+    box:
+      '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 9.5h16v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-9Z"/><path d="M4 9.5 7 4h10l3 5.5M12 4v16"/></svg>',
+    dice:
+      '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="3"/><circle cx="9" cy="9" r="1.1" fill="currentColor"/><circle cx="15" cy="15" r="1.1" fill="currentColor"/><circle cx="15" cy="9" r="1.1" fill="currentColor"/></svg>',
+    slots:
+      '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4" width="17" height="16" rx="2"/><path d="M9 4v16M15 4v16M3.5 9h17M3.5 15h17"/></svg>',
+    board:
+      '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M3.5 8h17M3.5 16h17M8 3.5v17M16 3.5v17"/></svg>',
+    pools:
+      '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 7h12M6 12h12M6 17h8"/></svg>',
+    history:
+      '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><path d="M12 8v5l3 2"/></svg>',
+    data:
+      '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v10M8 9l4-4 4 4M6 16v3h12v-3"/></svg>',
+  };
+  return icons[id] || icons.box;
+}
+
+function itemsForGame(gameId) {
+  const settings = store.getGameSettings(gameId);
+  return store.getItemsFromPools(settings.poolIds || []);
+}
+
+function emptyHint(root, message, ui) {
+  root.innerHTML = `<div class="empty">${escapeHtml(message)}</div>
+    <div class="game-actions" style="margin-top:12px">
+      <button type="button" class="btn btn-primary btn-block" data-act="settings">前往設定題庫</button>
+    </div>`;
+  root.querySelector("[data-act=settings]")?.addEventListener("click", () => ui.openSettings());
+}
+
+export function escapeHtml(value) {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function resultBlock(text) {
+  return `<article class="result-card">
+    <div class="label">本次結果</div>
+    <div class="text">${escapeHtml(text)}</div>
+  </article>
+  <div class="result-actions" style="margin-bottom:16px">
+    <button type="button" class="btn btn-block" data-copy-result>複製結果</button>
+  </div>`;
+}
+
+function paintResult(el, entry, ui) {
+  if (!el) return;
+  el.innerHTML = resultBlock(entry.text);
+  el.querySelector("[data-copy-result]")?.addEventListener("click", () => {
+    ui.copyResult?.(entry);
+  });
+}
+
+function record(ui, game, text) {
+  const entry = store.addHistory({ gameId: game.id, gameName: game.name, text });
+  ui.onResult?.(entry);
+  return entry;
+}
+
+export function mountGame(gameId, root, ui) {
+  const game = GAMES.find((g) => g.id === gameId);
+  if (!game) {
+    root.innerHTML = `<div class="empty">找不到這個遊戲</div>`;
+    return;
+  }
+  const screen = document.createElement("div");
+  screen.className = `game-screen game-${gameId}`;
+  root.appendChild(screen);
+  const mounts = { wheel: mountWheel, cards: mountCards, grid: mountGrid, box: mountBox, dice: mountDice, slots: mountSlots, board: mountBoard };
+  mounts[gameId](screen, ui, game);
+}
+
+/* ---------------- Wheel ---------------- */
+const WHEEL_COLORS = [
+  "#ff5fa8",
+  "#c084fc",
+  "#818cf8",
+  "#fb7185",
+  "#f9a8d4",
+  "#a78bfa",
+  "#67e8f9",
+  "#fbbf24",
+  "#34d399",
+  "#f472b6",
+];
+
+function mountWheel(root, ui, game) {
+  const render = () => {
+    const items = itemsForGame(game.id);
+    if (!items.length) {
+      emptyHint(root, "這個轉盤還沒有題目。請在設定裡勾選題庫，或先到「題庫管理」加入項目。", ui);
+      return;
+    }
+    root.innerHTML = `
+      <div class="wheel-wrap">
+        <div class="wheel-pointer" aria-hidden="true"></div>
+        <canvas class="wheel-canvas" width="640" height="640" aria-label="轉盤"></canvas>
+        <div class="wheel-hub" aria-hidden="true"></div>
+      </div>
+      <div data-result></div>
+      <div class="game-actions">
+        <button type="button" class="btn btn-primary btn-block" data-act="spin">旋轉轉盤</button>
+      </div>`;
+    const canvas = root.querySelector("canvas");
+    const resultEl = root.querySelector("[data-result]");
+    const btn = root.querySelector("[data-act=spin]");
+    drawWheel(canvas, items, 0);
+    let angle = 0;
+    let busy = false;
+
+    btn.addEventListener("click", () => {
+      if (busy) return;
+      const picked = weightedPick(items);
+      if (!picked) return;
+      busy = true;
+      btn.disabled = true;
+      haptic(15);
+      const index = items.indexOf(picked);
+      const segs = segmentAngles(items);
+      const mid = segs[index].mid;
+      const current = ((angle % 360) + 360) % 360;
+      const wanted = ((-90 - mid) % 360 + 360) % 360;
+      let delta = wanted - current;
+      if (delta < 0) delta += 360;
+      angle += 360 * 6 + delta + (Math.random() * 6 - 3);
+      canvas.style.transition = "transform 4.2s cubic-bezier(0.12, 0.7, 0.08, 1)";
+      canvas.style.transform = `rotate(${angle}deg)`;
+      window.setTimeout(() => {
+        haptic([18, 40, 28]);
+        const entry = record(ui, game, picked.text);
+        paintResult(resultEl, entry, ui);
+        btn.disabled = false;
+        btn.textContent = "再轉一次";
+        busy = false;
+      }, 4300);
+    });
+  };
+  render();
+}
+
+function segmentAngles(items) {
+  const total = items.reduce((s, i) => s + (Number(i.weight) > 0 ? Number(i.weight) : 1), 0);
+  let cursor = -90;
+  return items.map((item) => {
+    const span = ((Number(item.weight) > 0 ? Number(item.weight) : 1) / total) * 360;
+    const start = cursor;
+    const end = cursor + span;
+    cursor = end;
+    return { start, end, mid: (start + end) / 2, item };
+  });
+}
+
+export function drawWheel(canvas, items, rotation = 0) {
+  const ctx = canvas.getContext("2d");
+  const size = canvas.width;
+  const r = size / 2;
+  ctx.clearRect(0, 0, size, size);
+  ctx.save();
+  ctx.translate(r, r);
+  ctx.rotate((rotation * Math.PI) / 180);
+  const segs = segmentAngles(items);
+  segs.forEach((seg, i) => {
+    const a0 = (seg.start * Math.PI) / 180;
+    const a1 = (seg.end * Math.PI) / 180;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, r - 6, a0, a1);
+    ctx.closePath();
+    ctx.fillStyle = WHEEL_COLORS[i % WHEEL_COLORS.length];
+    ctx.fill();
+    ctx.strokeStyle = "rgba(16,10,22,0.35)";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    const mid = (a0 + a1) / 2;
+    const span = seg.end - seg.start;
+    ctx.save();
+    ctx.rotate(mid);
+    const flip = Math.cos(mid) < 0;
+    if (flip) ctx.rotate(Math.PI);
+    ctx.fillStyle = "#1a0b16";
+    ctx.font = `700 ${span < 14 ? 18 : span < 22 ? 22 : 26}px -apple-system, BlinkMacSystemFont, sans-serif`;
+    ctx.textAlign = flip ? "left" : "right";
+    ctx.textBaseline = "middle";
+    const label = truncate(seg.item.text, span < 16 ? 6 : 10);
+    ctx.fillText(label, flip ? -(r - 28) : r - 28, 0);
+    ctx.restore();
+  });
+  ctx.restore();
+}
+
+function truncate(text, max) {
+  const s = String(text);
+  return s.length > max ? `${s.slice(0, max)}…` : s;
+}
+
+/* ---------------- Cards ---------------- */
+function mountCards(root, ui, game) {
+  let deck = [];
+  let current = null;
+  let flipped = false;
+
+  const deal = () => {
+    const items = itemsForGame(game.id);
+    if (!items.length) {
+      emptyHint(root, "牌堆是空的。請在設定裡勾選題庫，或先到「題庫管理」加入項目。", ui);
+      return false;
+    }
+    deck = shuffle(weightedBag(items));
+    current = null;
+    flipped = false;
+    return true;
+  };
+
+  const drawNext = () => {
+    if (!deck.length) deal();
+    current = deck.shift() || null;
+    flipped = false;
+  };
+
+  const paint = () => {
+    if (!itemsForGame(game.id).length) {
+      deal();
+      return;
+    }
+    const front = current ? current.text : "牌堆已抽完，請重新洗牌";
+    root.innerHTML = `
+      <p class="deck-meta">剩餘 ${deck.length} 張${current && !flipped ? "（含這張未翻開）" : ""}</p>
+      <div class="deck-area">
+        ${deck.length || (current && !flipped) ? `<div class="deck-shadow s1"></div><div class="deck-shadow s2"></div>` : ""}
+        <div class="draw-card${flipped ? " flipped" : ""}" role="button" tabindex="0" aria-label="點擊翻牌">
+          <div class="face face-back">✦</div>
+          <div class="face face-front">${escapeHtml(front)}</div>
+        </div>
+      </div>
+      <div data-result></div>
+      <div class="game-actions">
+        ${
+          flipped || !current
+            ? `<button type="button" class="btn btn-primary btn-block" data-act="next">${
+                deck.length ? "再抽一張" : "重新洗牌並抽"
+              }</button>`
+            : `<button type="button" class="btn btn-primary btn-block" data-act="flip">翻開這張卡</button>`
+        }
+      </div>`;
+    const card = root.querySelector(".draw-card");
+    const flip = () => {
+      if (flipped || !current) return;
+      flipped = true;
+      haptic(18);
+      card.classList.add("flipped");
+      lastEntry = record(ui, game, current.text);
+      window.setTimeout(paint, 650);
+    };
+    card?.addEventListener("click", flip);
+    card?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        flip();
+      }
+    });
+    root.querySelector("[data-act=flip]")?.addEventListener("click", flip);
+    root.querySelector("[data-act=next]")?.addEventListener("click", () => {
+      if (!deck.length) deal();
+      drawNext();
+      lastEntry = null;
+      haptic(10);
+      paint();
+    });
+    if (flipped && lastEntry) paintResult(root.querySelector("[data-result]"), lastEntry, ui);
+  };
+
+  let lastEntry = null;
+  if (!deal()) return;
+  drawNext();
+  paint();
+}
+
+/* ---------------- Grid ---------------- */
+function gridSignature(settings, items) {
+  const ids = items.map((i) => i.id).join(",");
+  return `${settings.rows}x${settings.cols}|${(settings.poolIds || []).join(",")}|${ids}`;
+}
+
+function buildGridState(settings, items) {
+  const total = settings.rows * settings.cols;
+  const cells = [];
+  const bag = shuffle(weightedBag(items));
+  for (let i = 0; i < total; i += 1) {
+    const item = bag[i % bag.length];
+    cells.push({ text: item.text, poolName: item.poolName, opened: false });
+  }
+  if (bag.length && total > bag.length) {
+    // already cycling; fine
+  }
+  return {
+    signature: gridSignature(settings, items),
+    rows: settings.rows,
+    cols: settings.cols,
+    cells,
+  };
+}
+
+function mountGrid(root, ui, game) {
+  const settings = store.getGameSettings(game.id);
+  const items = itemsForGame(game.id);
+  if (!items.length) {
+    emptyHint(root, "格子還沒有內容。請在設定裡勾選題庫，或先到「題庫管理」加入項目。", ui);
+    return;
+  }
+  let state = store.getGridState();
+  if (!state || state.signature !== gridSignature(settings, items)) {
+    state = buildGridState(settings, items);
+    store.setGridState(state);
+  }
+
+  const paint = (justIndex = -1) => {
+    const opened = state.cells.filter((c) => c.opened).length;
+    root.innerHTML = `
+      <p class="hint">已揭開 ${opened} / ${state.cells.length} 格。點尚未開啟的格子揭曉任務。</p>
+      <div class="poke-grid" style="grid-template-columns:repeat(${state.cols},1fr)"></div>
+      <div data-result></div>
+      <div class="game-actions">
+        <button type="button" class="btn btn-block" data-act="reset">重新洗牌格子</button>
+      </div>`;
+    const grid = root.querySelector(".poke-grid");
+    state.cells.forEach((cell, index) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `poke-cell${cell.opened ? " opened" : ""}${index === justIndex ? " just-opened" : ""}`;
+      btn.innerHTML = `<span class="reveal">${escapeHtml(cell.text)}</span><span class="cover">${index + 1}</span>`;
+      if (!cell.opened) {
+        btn.addEventListener("click", () => {
+          cell.opened = true;
+          store.setGridState(state);
+          haptic([10, 30, 16]);
+          lastEntry = record(ui, game, cell.text);
+          paint(index);
+        });
+      }
+      grid.appendChild(btn);
+    });
+    if (justIndex >= 0 && lastEntry) {
+      paintResult(root.querySelector("[data-result]"), lastEntry, ui);
+    }
+    root.querySelector("[data-act=reset]").addEventListener("click", () => {
+      ui.confirm({
+        title: "重新洗牌格子？",
+        body: "所有已揭開的格子會重新蓋上，並重新分配題目。",
+        ok: "重新洗牌",
+        onOk: () => {
+          state = buildGridState(store.getGameSettings(game.id), itemsForGame(game.id));
+          store.setGridState(state);
+          haptic(12);
+          paint();
+        },
+      });
+    });
+  };
+  let lastEntry = null;
+  paint();
+}
+
+/* ---------------- Blind box ---------------- */
+function mountBox(root, ui, game) {
+  let lastEntry = null;
+  const layout = (openedIndex = -1) => {
+    const items = itemsForGame(game.id);
+    if (!items.length) {
+      emptyHint(root, "盲盒是空的。請在設定裡勾選題庫，或先到「題庫管理」加入項目。", ui);
+      return;
+    }
+    root.innerHTML = `
+      <p class="hint">${openedIndex < 0 ? "選一個盒子打開。" : "開過了，要再擺一輪新的盒子嗎？"}</p>
+      <div class="boxes-row"></div>
+      <div data-result></div>
+      <div class="game-actions">
+        <button type="button" class="btn ${openedIndex < 0 ? "btn-ghost" : "btn-primary"} btn-block" data-act="reset">再擺三盒</button>
+      </div>`;
+    const row = root.querySelector(".boxes-row");
+    for (let i = 0; i < 3; i += 1) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `mystery-box${openedIndex === i ? " opened" : ""}${openedIndex >= 0 && openedIndex !== i ? " dimmed" : ""}`;
+      btn.disabled = openedIndex >= 0;
+      btn.innerHTML = `<div class="box-visual"><div class="box-lid"></div><div class="box-bow"></div><div class="box-ribbon"></div><div class="box-body"></div></div><span>盒子 ${i + 1}</span>`;
+      if (openedIndex < 0) {
+        btn.addEventListener("click", () => {
+          const picked = weightedPick(items);
+          if (!picked) return;
+          haptic([8, 30, 20, 40, 35]);
+          btn.classList.add("opened");
+          lastEntry = record(ui, game, picked.text);
+          window.setTimeout(() => layout(i), 520);
+        });
+      }
+      row.appendChild(btn);
+    }
+    if (openedIndex >= 0 && lastEntry) {
+      paintResult(root.querySelector("[data-result]"), lastEntry, ui);
+    }
+    root.querySelector("[data-act=reset]").addEventListener("click", () => {
+      lastEntry = null;
+      haptic(10);
+      layout();
+    });
+  };
+  layout();
+}
+
+/* ---------------- Dice ---------------- */
+const DIE_FACE_ANGLES = {
+  1: [0, 0],
+  2: [-90, 0],
+  3: [0, -90],
+  4: [0, 90],
+  5: [90, 0],
+  6: [0, 180],
+};
+
+function dieTransform(n, spinX = 0, spinY = 0) {
+  const [x, y] = DIE_FACE_ANGLES[n];
+  return `rotateX(${spinX + x}deg) rotateY(${spinY + y}deg)`;
+}
+
+function dieMarkup() {
+  return `<div class="die">${[1, 2, 3, 4, 5, 6]
+    .map((n) => {
+      const rot =
+        n === 1
+          ? "rotateY(0deg)"
+          : n === 6
+            ? "rotateY(180deg)"
+            : n === 3
+              ? "rotateY(90deg)"
+              : n === 4
+                ? "rotateY(-90deg)"
+                : n === 2
+                  ? "rotateX(90deg)"
+                  : "rotateX(-90deg)";
+      return `<div class="die-face" data-n="${n}" style="transform:${rot} translateZ(44px)">${pips(n)}</div>`;
+    })
+    .join("")}</div>`;
+}
+
+function pips(n) {
+  return `<div class="pips">${Array.from({ length: 9 }, () => `<span class="pip"></span>`).join("")}</div>`;
+}
+
+function mountDice(root, ui, game) {
+  const paint = (highlight = null, resultText = "") => {
+    const settings = store.getGameSettings(game.id);
+    const items = itemsForGame(game.id);
+    const count = settings.diceCount === 2 ? 2 : 1;
+    if (settings.mode === "index" && !items.length) {
+      emptyHint(root, "還沒有可對應的題目。請在設定裡勾選題庫，或先到「題庫管理」加入項目。", ui);
+      return;
+    }
+    const list =
+      settings.mode === "index"
+        ? `<div class="numbered-list">${items
+            .map(
+              (item, i) =>
+                `<div class="n-item${highlight === i ? " hit" : ""}"><b>${i + 1}</b><span>${escapeHtml(
+                  item.text
+                )}</span></div>`
+            )
+            .join("")}</div>
+           <p class="faint">骰到的點數對應編號；若超過題目數量會循環計算。</p>`
+        : `<p class="hint">擲出的點數會當成倍率${items.length ? "，並再從題庫抽出一個項目組合在一起" : ""}。</p>`;
+    root.innerHTML = `
+      <div class="dice-row">${dieMarkup().repeat(count)}</div>
+      ${list}
+      <div data-result></div>
+      <div class="game-actions">
+        <button type="button" class="btn btn-primary btn-block" data-act="roll">${lastEntry ? "再擲一次" : "擲骰"}</button>
+      </div>`;
+    const dice = [...root.querySelectorAll(".die")];
+    dice.forEach((die, i) => {
+      const shown = lastRolls[i] || (i === 1 ? 2 : 1);
+      die.style.transform = dieTransform(shown);
+    });
+    if (lastEntry) paintResult(root.querySelector("[data-result]"), lastEntry, ui);
+    const btn = root.querySelector("[data-act=roll]");
+    btn.addEventListener("click", () => {
+      btn.disabled = true;
+      haptic(12);
+      const rolls = dice.map(() => 1 + Math.floor(Math.random() * 6));
+      dice.forEach((die, i) => {
+        const spinX = 360 * (4 + i);
+        const spinY = 360 * (3 + i);
+        die.style.transition = "none";
+        die.style.transform = `rotateX(${spinX - 240}deg) rotateY(${spinY + 160}deg)`;
+        void die.offsetWidth;
+        die.style.transition = "transform 1.15s cubic-bezier(0.2, 0.6, 0.2, 1)";
+        die.style.transform = dieTransform(rolls[i], spinX, spinY);
+      });
+
+      window.setTimeout(() => {
+        haptic([16, 30, 22]);
+        const total = rolls.reduce((a, b) => a + b, 0);
+        const rollLabel = rolls.length === 1 ? `擲出 ${rolls[0]}` : `擲出 ${rolls.join(" + ")} = ${total}`;
+        let text;
+        let hit = null;
+        if (settings.mode === "multiplier") {
+          if (items.length) {
+            const item = weightedPick(items);
+            text = `${item.text} × ${total}
+（${rollLabel}）`;
+          } else {
+            text = `倍率 × ${total}
+（${rollLabel}）`;
+          }
+        } else {
+          const mapped = mapDiceToItem(items, total);
+          hit = mapped.index;
+          text = `${mapped.item.text}
+（${rollLabel}，對應第 ${mapped.index + 1} 項）`;
+        }
+        lastRolls = rolls;
+        lastEntry = record(ui, game, text);
+        paint(hit, text);
+      }, 1250);
+    });
+  };
+  let lastEntry = null;
+  let lastRolls = [];
+  paint();
+}
+
+/* ---------------- Slots ---------------- */
+function reelItems(poolIds) {
+  const items = store.getItemsFromPools(poolIds || []);
+  return items.length ? items : [{ id: "empty", text: "（空）", weight: 1 }];
+}
+
+function mountSlots(root, ui, game) {
+  const settings = store.getGameSettings(game.id);
+  const reelsMeta = settings.reels;
+  const sources = reelsMeta.map((reel) => reelItems(reel.poolIds));
+  const hasAny = reelsMeta.some((reel) => store.getItemsFromPools(reel.poolIds || []).length);
+  if (!hasAny) {
+    emptyHint(root, "三個轉輪都還沒有題庫。請在設定裡為每一欄選一個題庫。", ui);
+    return;
+  }
+
+  const ITEM_H = 56;
+  const paint = (locked = null) => {
+    root.innerHTML = `
+      <div class="slot-machine"></div>
+      <div data-result>${locked ? resultBlock(locked) : ""}</div>
+      <div class="game-actions">
+        <button type="button" class="btn btn-primary btn-block" data-act="spin">拉桿開始</button>
+      </div>`;
+    const machine = root.querySelector(".slot-machine");
+    const strips = [];
+    reelsMeta.forEach((reel, i) => {
+      const col = document.createElement("div");
+      const loop = [];
+      const src = sources[i];
+      for (let n = 0; n < 18; n += 1) loop.push(src[n % src.length]);
+      col.innerHTML = `<div class="reel-label">${escapeHtml(reel.label || `第 ${i + 1} 欄`)}</div>
+        <div class="reel"><div class="reel-window"></div><div class="reel-strip"></div></div>`;
+      const strip = col.querySelector(".reel-strip");
+      loop.forEach((item) => {
+        const el = document.createElement("div");
+        el.className = "reel-item";
+        el.textContent = item.text;
+        strip.appendChild(el);
+      });
+      strip.style.transform = `translateY(${-ITEM_H * 2}px)`;
+      machine.appendChild(col);
+      strips.push({ strip, loop, src });
+    });
+
+    const btn = root.querySelector("[data-act=spin]");
+    btn.addEventListener("click", () => {
+      btn.disabled = true;
+      haptic(12);
+      const picks = sources.map((src) => {
+        const real = src.filter((x) => x.id !== "empty");
+        return weightedPick(real.length ? real : src);
+      });
+      strips.forEach((entry, i) => {
+        const offset = 8 + i * 2;
+        const idx = offset;
+        // put pick at idx
+        entry.loop[idx] = picks[i];
+        entry.strip.children[idx].textContent = picks[i].text;
+        const y = -ITEM_H * (idx - 1);
+        entry.strip.style.transition = "none";
+        entry.strip.style.transform = "translateY(0px)";
+        void entry.strip.offsetWidth;
+        entry.strip.style.transition = `transform ${1.4 + i * 0.35}s cubic-bezier(0.12, 0.7, 0.08, 1)`;
+        entry.strip.style.transform = `translateY(${y}px)`;
+      });
+      window.setTimeout(() => {
+        haptic([12, 30, 18, 30, 28]);
+        const text = composeSlotResult(picks.map((p) => p.text));
+        paintResult(root.querySelector("[data-result]"), record(ui, game, text), ui);
+        btn.disabled = false;
+        btn.textContent = "再拉一次";
+      }, 1400 + 2 * 350 + 80);
+    });
+  };
+  paint();
+}
+
+/* ---------------- Monopoly board ---------------- */
+export const BOARD_PATH = [
+  [5, 0],
+  [5, 1],
+  [5, 2],
+  [5, 3],
+  [5, 4],
+  [5, 5],
+  [4, 5],
+  [3, 5],
+  [2, 5],
+  [1, 5],
+  [0, 5],
+  [0, 4],
+  [0, 3],
+  [0, 2],
+  [0, 1],
+  [0, 0],
+  [1, 0],
+  [2, 0],
+  [3, 0],
+  [4, 0],
+];
+
+function boardSignature(settings, items) {
+  return `${settings.squareCount}|${(settings.poolIds || []).join(",")}|${items.map((i) => i.id).join(",")}`;
+}
+
+function buildBoardState(settings, items) {
+  const count = 20;
+  const bag = shuffle(weightedBag(items));
+  const squares = Array.from({ length: count }, (_, i) => {
+    const item = bag[i % Math.max(1, bag.length)];
+    return { text: item ? item.text : "（空）", poolName: item?.poolName || "" };
+  });
+  return {
+    signature: boardSignature(settings, items),
+    position: 0,
+    squares,
+  };
+}
+
+function mountBoard(root, ui, game) {
+  const settings = store.getGameSettings(game.id);
+  const items = itemsForGame(game.id);
+  if (!items.length) {
+    emptyHint(root, "棋盤還沒有格子內容。請在設定裡勾選題庫，或先到「題庫管理」加入項目。", ui);
+    return;
+  }
+  let state = store.getBoardState();
+  if (!state || state.signature !== boardSignature(settings, items) || !Array.isArray(state.squares) || state.squares.length !== 20) {
+    state = buildBoardState(settings, items);
+    store.setBoardState(state);
+  }
+
+  const paint = (resultText = "", rolling = false) => {
+    root.innerHTML = `
+      <div class="board-wrap">
+        <div class="board" aria-label="大富翁棋盤"></div>
+      </div>
+      <div data-result>${resultText ? resultBlock(resultText) : ""}</div>
+      <div class="game-actions">
+        <button type="button" class="btn btn-primary btn-block" data-act="roll" ${rolling ? "disabled" : ""}>擲骰前進</button>
+        <button type="button" class="btn btn-block" data-act="reset">重新佈局棋盤</button>
+      </div>`;
+    const board = root.querySelector(".board");
+    BOARD_PATH.forEach(([row, col], i) => {
+      const el = document.createElement("div");
+      el.className = `square${i === 0 ? " start" : ""}${i === state.position ? " here" : ""}`;
+      el.style.gridRow = String(row + 1);
+      el.style.gridColumn = String(col + 1);
+      el.innerHTML = `<span class="sq-num">${i === 0 ? "起" : i + 1}</span><span class="sq-text">${escapeHtml(
+        state.squares[i].text
+      )}</span>`;
+      if (i === state.position) {
+        const token = document.createElement("div");
+        token.className = "token";
+        el.appendChild(token);
+      }
+      board.appendChild(el);
+    });
+    const center = document.createElement("div");
+    center.className = "board-center";
+    center.innerHTML = `<div class="mini-die" data-die>•</div><p>停在第 ${state.position + 1} 格</p>`;
+    board.appendChild(center);
+
+    root.querySelector("[data-act=roll]").addEventListener("click", async () => {
+      const btn = root.querySelector("[data-act=roll]");
+      btn.disabled = true;
+      const steps = 1 + Math.floor(Math.random() * 6);
+      center.querySelector("[data-die]").textContent = String(steps);
+      haptic(10);
+      for (let s = 1; s <= steps; s += 1) {
+        state.position = (state.position + 1) % 20;
+        store.setBoardState(state);
+        highlightBoard(board, state.position);
+        haptic(8);
+        await wait(220);
+      }
+      const text = `${state.squares[state.position].text}\n（擲出 ${steps}，停在第 ${state.position + 1} 格）`;
+      paintResult(root.querySelector("[data-result]"), record(ui, game, text), ui);
+      haptic([16, 30, 24]);
+      center.querySelector("p").textContent = `停在第 ${state.position + 1} 格`;
+      btn.disabled = false;
+      btn.textContent = "再擲一次";
+    });
+
+    root.querySelector("[data-act=reset]").addEventListener("click", () => {
+      ui.confirm({
+        title: "重新佈局棋盤？",
+        body: "會重新從題庫填滿 20 格，並把棋子送回起點。",
+        ok: "重新佈局",
+        onOk: () => {
+          state = buildBoardState(store.getGameSettings(game.id), itemsForGame(game.id));
+          store.setBoardState(state);
+          haptic(12);
+          paint();
+        },
+      });
+    });
+  };
+  paint();
+}
+
+function highlightBoard(board, position) {
+  board.querySelectorAll(".square").forEach((el, i) => {
+    // squares were appended in path order first, then center
+  });
+  const squares = [...board.querySelectorAll(".square")];
+  squares.forEach((el, i) => {
+    el.classList.toggle("here", i === position);
+    const old = el.querySelector(".token");
+    if (old) old.remove();
+    if (i === position) {
+      const token = document.createElement("div");
+      token.className = "token";
+      el.appendChild(token);
+    }
+  });
+}
+
+function wait(ms) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+/* ---------------- Settings form ---------------- */
+export function settingsFormHtml(gameId) {
+  const game = GAMES.find((g) => g.id === gameId);
+  const settings = store.getGameSettings(gameId);
+  const pools = store.getPools();
+  const poolChecks = (selected, name) =>
+    pools
+      .map(
+        (p) => `<label class="check">
+          <input type="checkbox" name="${name}" value="${escapeHtml(p.id)}" ${
+            selected.includes(p.id) ? "checked" : ""
+          } />
+          <span class="grow">${escapeHtml(p.name)}</span>
+          <span class="pool-count">${p.items.length} 則</span>
+        </label>`
+      )
+      .join("");
+
+  if (gameId === "slots") {
+    const reels = settings.reels
+      .map(
+        (reel, i) => `<div class="field">
+          <label>第 ${i + 1} 欄名稱</label>
+          <input type="text" name="reel-label-${i}" value="${escapeHtml(reel.label)}" maxlength="12" />
+        </div>
+        <div class="field">
+          <div class="field-label">第 ${i + 1} 欄題庫（可複選合併）</div>
+          <div class="check-list">${poolChecks(reel.poolIds || [], `reel-${i}`)}</div>
+        </div>`
+      )
+      .join("");
+    return `<p class="hint">${escapeHtml(game.name)}會把三欄結果組成一句任務。</p>${reels}`;
+  }
+
+  let extra = "";
+  if (gameId === "dice") {
+    extra = `
+      <div class="field">
+        <div class="field-label">骰子數量</div>
+        <div class="seg" data-seg="diceCount">
+          <button type="button" data-v="1" class="${settings.diceCount !== 2 ? "on" : ""}">1 顆</button>
+          <button type="button" data-v="2" class="${settings.diceCount === 2 ? "on" : ""}">2 顆</button>
+        </div>
+      </div>
+      <div class="field">
+        <div class="field-label">點數用法</div>
+        <div class="seg" data-seg="mode">
+          <button type="button" data-v="index" class="${settings.mode !== "multiplier" ? "on" : ""}">對應編號</button>
+          <button type="button" data-v="multiplier" class="${settings.mode === "multiplier" ? "on" : ""}">當作倍率</button>
+        </div>
+      </div>`;
+  }
+  if (gameId === "grid") {
+    extra = `
+      <div class="field">
+        <div class="field-label">列數 × 欄數</div>
+        <div class="seg" data-seg="shape">
+          ${[
+            [3, 3],
+            [3, 4],
+            [4, 4],
+            [4, 5],
+            [5, 5],
+          ]
+            .map(([r, c]) => {
+              const on = settings.rows === r && settings.cols === c;
+              return `<button type="button" data-v="${r}x${c}" class="${on ? "on" : ""}">${r}×${c}</button>`;
+            })
+            .join("")}
+        </div>
+      </div>`;
+  }
+  if (gameId === "board") {
+    extra = `<p class="faint">棋盤固定 20 格，會從勾選的題庫混合後填滿。若要立刻重排，請到遊戲畫面按「重新佈局棋盤」。</p>`;
+  }
+
+  return `<p class="hint">可同時勾選多個題庫，項目會合併在一起抽。</p>
+    <div class="check-list">${poolChecks(settings.poolIds || [], "poolIds")}</div>
+    ${extra}`;
+}
+
+export function bindSettingsExtras(sheet) {
+  sheet.querySelectorAll(".seg").forEach((seg) => {
+    seg.addEventListener("click", (event) => {
+      const btn = event.target.closest("button");
+      if (!btn) return;
+      seg.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b === btn));
+    });
+  });
+}
+
+export function readSettingsForm(gameId, sheet) {
+  if (gameId === "slots") {
+    const reels = [0, 1, 2].map((i) => ({
+      label: sheet.querySelector(`[name=reel-label-${i}]`)?.value.trim() || `第 ${i + 1} 欄`,
+      poolIds: [...sheet.querySelectorAll(`input[name=reel-${i}]:checked`)].map((el) => el.value),
+    }));
+    return { reels };
+  }
+  const poolIds = [...sheet.querySelectorAll('input[name="poolIds"]:checked')].map((el) => el.value);
+  const patch = { poolIds };
+  if (gameId === "dice") {
+    const count = sheet.querySelector('[data-seg=diceCount] button.on')?.dataset.v;
+    const mode = sheet.querySelector('[data-seg=mode] button.on')?.dataset.v;
+    patch.diceCount = count === "2" ? 2 : 1;
+    patch.mode = mode === "multiplier" ? "multiplier" : "index";
+  }
+  if (gameId === "grid") {
+    const shape = sheet.querySelector("[data-seg=shape] button.on")?.dataset.v || "4x4";
+    const [rows, cols] = shape.split("x").map((n) => Number(n));
+    patch.rows = rows;
+    patch.cols = cols;
+  }
+  return patch;
+}

@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1"
+    />
+    <meta name="theme-color" content="#100a16" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="任務遊戲盒" />
+    <meta
+      name="description"
+      content="把任務放進轉盤、抽卡、戳格子等小遊戲，抽出今天要做的事。"
+    />
+    <title>任務遊戲盒</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+    <link rel="stylesheet" href="./css/styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <button type="button" id="btn-back" class="icon-btn" hidden aria-label="返回">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <path
+              d="M15.5 5.5 8 12l7.5 6.5"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </button>
+        <div class="topbar-titles">
+          <h1 id="title">任務遊戲盒</h1>
+          <p id="subtitle" class="subtitle" hidden></p>
+        </div>
+        <button type="button" id="btn-extra" class="icon-btn" hidden aria-label="設定">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <circle cx="12" cy="7" r="1.6" fill="currentColor" />
+            <circle cx="12" cy="12" r="1.6" fill="currentColor" />
+            <circle cx="12" cy="17" r="1.6" fill="currentColor" />
+          </svg>
+        </button>
+      </header>
+      <main id="view"></main>
+    </div>
+    <div id="sw-banner" class="sw-banner" hidden>
+      <button type="button" id="sw-banner-btn">有新版本，點此更新</button>
+    </div>
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+    <div id="modal-root"></div>
+    <script type="module" src="./js/app.js"></script>
+  </body>
+</html>

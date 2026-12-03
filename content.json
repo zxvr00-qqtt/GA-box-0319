@@ -1,0 +1,246 @@
+{
+  "app": "任務遊戲盒",
+  "version": 1,
+  "publishedAt": "2026-12-04T05:00:00+08:00",
+  "pools": [
+    {
+      "id": "adventure",
+      "name": "大冒險",
+      "items": [
+        {
+          "id": "item_0_8",
+          "text": "當眾唸一段繞口令",
+          "weight": 1
+        },
+        {
+          "id": "item_1_6",
+          "text": "做十個開合跳",
+          "weight": 1
+        },
+        {
+          "id": "item_2_9",
+          "text": "用非慣用手寫一句話",
+          "weight": 1
+        },
+        {
+          "id": "item_3_9",
+          "text": "閉眼轉三圈再走直線",
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "id": "truth",
+      "name": "真心話",
+      "items": [
+        {
+          "id": "item_0_14",
+          "text": "最近一次覺得開心的事是什麼？",
+          "weight": 1
+        },
+        {
+          "id": "item_1_9",
+          "text": "最近想學的一件事？",
+          "weight": 1
+        },
+        {
+          "id": "item_2_10",
+          "text": "推薦一首最近在聽的歌",
+          "weight": 1
+        },
+        {
+          "id": "item_3_11",
+          "text": "這個月最想完成的小事？",
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "id": "exercise",
+      "name": "運動項目",
+      "items": [
+        {
+          "id": "item_0_2",
+          "text": "深蹲",
+          "weight": 1
+        },
+        {
+          "id": "item_1_2",
+          "text": "棒式",
+          "weight": 1
+        },
+        {
+          "id": "item_2_2",
+          "text": "臀橋",
+          "weight": 1
+        },
+        {
+          "id": "item_3_3",
+          "text": "開合跳",
+          "weight": 1
+        },
+        {
+          "id": "item_4_4",
+          "text": "伏地挺身",
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "id": "count",
+      "name": "次數",
+      "items": [
+        {
+          "id": "item_0_3",
+          "text": "10下",
+          "weight": 1
+        },
+        {
+          "id": "item_1_3",
+          "text": "20下",
+          "weight": 1
+        },
+        {
+          "id": "item_2_3",
+          "text": "15下",
+          "weight": 1
+        },
+        {
+          "id": "item_3_3",
+          "text": "1分鐘",
+          "weight": 1
+        },
+        {
+          "id": "item_4_3",
+          "text": "30秒",
+          "weight": 1
+        },
+        {
+          "id": "item_5_2",
+          "text": "2組",
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "id": "task",
+      "name": "任務",
+      "items": [
+        {
+          "id": "item_0_10",
+          "text": "完成今日待辦其中一項",
+          "weight": 1
+        },
+        {
+          "id": "item_1_4",
+          "text": "喝一杯水",
+          "weight": 1
+        },
+        {
+          "id": "item_2_5",
+          "text": "伸展五分鐘",
+          "weight": 1
+        },
+        {
+          "id": "item_3_4",
+          "text": "整理桌面",
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "id": "penalty",
+      "name": "處罰",
+      "items": [
+        {
+          "id": "item_0_4",
+          "text": "加做一組",
+          "weight": 1
+        },
+        {
+          "id": "item_1_8",
+          "text": "休息少 10 秒",
+          "weight": 1
+        },
+        {
+          "id": "item_2_7",
+          "text": "下一輪再抽一次",
+          "weight": 1
+        },
+        {
+          "id": "item_3_4",
+          "text": "次數加半",
+          "weight": 1
+        }
+      ]
+    }
+  ],
+  "gameSettings": {
+    "wheel": {
+      "poolIds": [
+        "adventure",
+        "task"
+      ]
+    },
+    "cards": {
+      "poolIds": [
+        "adventure",
+        "task"
+      ]
+    },
+    "grid": {
+      "poolIds": [
+        "adventure",
+        "truth",
+        "task"
+      ],
+      "rows": 4,
+      "cols": 4
+    },
+    "box": {
+      "poolIds": [
+        "adventure",
+        "task"
+      ]
+    },
+    "dice": {
+      "poolIds": [
+        "exercise"
+      ],
+      "diceCount": 1,
+      "mode": "index"
+    },
+    "slots": {
+      "reels": [
+        {
+          "label": "動作",
+          "poolIds": [
+            "exercise"
+          ]
+        },
+        {
+          "label": "次數",
+          "poolIds": [
+            "count"
+          ]
+        },
+        {
+          "label": "附加條件",
+          "poolIds": [
+            "penalty"
+          ]
+        }
+      ]
+    },
+    "board": {
+      "poolIds": [
+        "adventure",
+        "truth",
+        "task",
+        "penalty",
+        "exercise"
+      ],
+      "squareCount": 20
+    }
+  }
+}

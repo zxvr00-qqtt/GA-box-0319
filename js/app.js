@@ -28,6 +28,7 @@ const modalRoot = document.getElementById("modal-root");
 
 let currentGameId = null;
 let toastTimer = 0;
+let skipGamePicker = false;
 
 function parseRoute() {
   const raw = (location.hash || "#/").replace(/^#/, "") || "/";
@@ -205,6 +206,7 @@ function openSettings(gameId) {
     closeModal();
     haptic(10);
     toast("設定已儲存");
+    skipGamePicker = Boolean(document.querySelector(".is-playing"));
     render();
   });
 }
@@ -543,6 +545,7 @@ function renderHistory() {
     card.className = "history-item";
     card.innerHTML = `
       <div class="when">${escapeHtml(entry.gameName)}・${escapeHtml(formatTaipei(entry.ts))}</div>
+      ${entry.poolLabel ? `<div class="meta">${escapeHtml(entry.poolLabel)}</div>` : ""}
       <div class="body">${escapeHtml(entry.text)}</div>
       <button type="button" class="btn btn-block">複製結果</button>`;
     card.querySelector("button").addEventListener("click", () => copyText(formatResultCopy(entry)));
@@ -629,13 +632,15 @@ function renderGame(id) {
     onExtra: () => openSettings(id),
   });
   view.innerHTML = "";
+  const resumePlay = skipGamePicker;
+  skipGamePicker = false;
   mountGame(id, view, {
     openSettings: () => openSettings(id),
     confirm,
     toast,
     copyResult: (entry) => copyText(formatResultCopy(entry)),
     onResult: () => {},
-  });
+  }, { resumePlay });
 }
 
 function render() {

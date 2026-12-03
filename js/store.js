@@ -215,6 +215,8 @@ function sanitizeHistory(raw) {
       gameId: String(entry.gameId ?? ""),
       gameName: String(entry.gameName ?? ""),
       text: String(entry.text ?? "").trim(),
+      poolNames: Array.isArray(entry.poolNames) ? entry.poolNames.map((n) => String(n)).filter(Boolean) : [],
+      poolLabel: String(entry.poolLabel ?? ""),
     }))
     .filter((entry) => entry.text)
     .slice(0, 80);
@@ -294,8 +296,36 @@ export function formatTaipei(ts) {
   return `${get("year")}/${get("month")}/${get("day")} ${get("hour")}:${get("minute")}`;
 }
 
+export function formatPoolLabel(names) {
+  const list = (names || []).map((name) => String(name).trim()).filter(Boolean);
+  return list.length ? `題庫：${list.join("、")}` : "";
+}
+
+export function poolNamesFromSettings(gameId, settings, pools) {
+  const list = pools || [];
+  const ids = [];
+  if (gameId === "slots") {
+    for (const reel of settings?.reels || []) {
+      for (const id of reel.poolIds || []) ids.push(id);
+    }
+  } else {
+    for (const id of settings?.poolIds || []) ids.push(id);
+  }
+  const seen = new Set();
+  const names = [];
+  for (const id of ids) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const pool = list.find((item) => item.id === id);
+    if (pool?.name) names.push(pool.name);
+  }
+  return names;
+}
+
 export function formatResultCopy(entry) {
-  return `【${entry.gameName}】${formatTaipei(entry.ts)}\n${entry.text}`;
+  const header = `【${entry.gameName}】${formatTaipei(entry.ts)}`;
+  const poolLine = entry.poolLabel || formatPoolLabel(entry.poolNames);
+  return [header, poolLine, entry.text].filter(Boolean).join("\n");
 }
 
 function memoryStorage() {
@@ -487,13 +517,16 @@ export const store = {
     return data.gameSettings[gameId];
   },
 
-  addHistory({ gameId, gameName, text }) {
+  addHistory({ gameId, gameName, text, poolNames, poolLabel }) {
+    const names = Array.isArray(poolNames) ? poolNames.map((n) => String(n)).filter(Boolean) : [];
     const entry = {
       id: uid("hist"),
       ts: Date.now(),
       gameId,
       gameName,
       text: String(text).trim(),
+      poolNames: names,
+      poolLabel: String(poolLabel || formatPoolLabel(names)),
     };
     data.history.unshift(entry);
     data.history = data.history.slice(0, 80);

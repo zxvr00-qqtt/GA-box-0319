@@ -5,6 +5,8 @@ import {
   shuffle,
   composeSlotResult,
   mapDiceToItem,
+  formatPoolLabel,
+  poolNamesFromSettings,
 } from "./store.js";
 
 export const GAMES = [
@@ -100,12 +102,34 @@ function itemsForGame(gameId) {
   return store.getItemsFromPools(settings.poolIds || []);
 }
 
+function currentPoolNames(gameId) {
+  return poolNamesFromSettings(gameId, store.getGameSettings(gameId), store.getPools());
+}
+
+function currentPoolLabel(gameId) {
+  return formatPoolLabel(currentPoolNames(gameId));
+}
+
+function delay(ms) {
+  const fast = typeof window !== "undefined" && window.__GAME_HUB_TEST_FAST;
+  return fast ? Math.min(Number(ms) || 0, 60) : ms;
+}
+
+function actionsHtml(inner) {
+  return `<div class="game-actions">${inner}
+    <button type="button" class="btn btn-block" data-act="change-pools">換題庫</button>
+  </div>`;
+}
+
+function bindChangePools(root, ui) {
+  root.querySelector("[data-act=change-pools]")?.addEventListener("click", () => ui.changePools?.());
+}
+
 function emptyHint(root, message, ui) {
   root.innerHTML = `<div class="empty">${escapeHtml(message)}</div>
-    <div class="game-actions" style="margin-top:12px">
-      <button type="button" class="btn btn-primary btn-block" data-act="settings">前往設定題庫</button>
-    </div>`;
+    ${actionsHtml(`<button type="button" class="btn btn-primary btn-block" data-act="settings">前往設定題庫</button>`)}`;
   root.querySelector("[data-act=settings]")?.addEventListener("click", () => ui.openSettings());
+  bindChangePools(root, ui);
 }
 
 export function escapeHtml(value) {
@@ -117,10 +141,11 @@ export function escapeHtml(value) {
     .replaceAll("'", "&#39;");
 }
 
-function resultBlock(text) {
+function resultBlock(text, poolLabel) {
   return `<article class="result-card">
     <div class="label">本次結果</div>
     <div class="text">${escapeHtml(text)}</div>
+    ${poolLabel ? `<div class="result-pools" data-pool-label>${escapeHtml(poolLabel)}</div>` : ""}
   </article>
   <div class="result-actions" style="margin-bottom:16px">
     <button type="button" class="btn btn-block" data-copy-result>複製結果</button>
@@ -129,29 +154,172 @@ function resultBlock(text) {
 
 function paintResult(el, entry, ui) {
   if (!el) return;
-  el.innerHTML = resultBlock(entry.text);
+  el.innerHTML = resultBlock(entry.text, entry.poolLabel || formatPoolLabel(entry.poolNames));
   el.querySelector("[data-copy-result]")?.addEventListener("click", () => {
     ui.copyResult?.(entry);
   });
 }
 
 function record(ui, game, text) {
-  const entry = store.addHistory({ gameId: game.id, gameName: game.name, text });
+  const poolNames = currentPoolNames(game.id);
+  const entry = store.addHistory({
+    gameId: game.id,
+    gameName: game.name,
+    text,
+    poolNames,
+    poolLabel: formatPoolLabel(poolNames),
+  });
   ui.onResult?.(entry);
   return entry;
 }
 
-export function mountGame(gameId, root, ui) {
+const mounts = {
+  wheel: mountWheel,
+  cards: mountCards,
+  grid: mountGrid,
+  box: mountBox,
+  dice: mountDice,
+  slots: mountSlots,
+  board: mountBoard,
+};
+
+export function mountGame(gameId, root, ui, options = {}) {
   const game = GAMES.find((g) => g.id === gameId);
   if (!game) {
     root.innerHTML = `<div class="empty">找不到這個遊戲</div>`;
     return;
   }
-  const screen = document.createElement("div");
-  screen.className = `game-screen game-${gameId}`;
-  root.appendChild(screen);
-  const mounts = { wheel: mountWheel, cards: mountCards, grid: mountGrid, box: mountBox, dice: mountDice, slots: mountSlots, board: mountBoard };
-  mounts[gameId](screen, ui, game);
+
+  const showPicker = () => {
+    root.innerHTML = "";
+    const screen = document.createElement("div");
+    screen.className = `game-screen pool-picker game-${gameId}`;
+    root.appendChild(screen);
+    mountPoolPicker(screen, game, ui, showPlay);
+  };
+
+  const showPlay = () => {
+    root.innerHTML = "";
+    const screen = document.createElement("div");
+    screen.className = `game-screen game-${gameId} is-playing`;
+    root.appendChild(screen);
+    mounts[gameId](screen, { ...ui, changePools: showPicker }, game);
+  };
+
+  if (options.resumePlay) showPlay();
+  else showPicker();
+}
+
+function countItems(poolIds) {
+  return store.getItemsFromPools(poolIds || []).length;
+}
+
+function readPickerSelection(root, gameId) {
+  if (gameId === "slots") {
+    const settings = store.getGameSettings(gameId);
+    return {
+      reels: [0, 1, 2].map((i) => ({
+        label: settings.reels[i]?.label || `第 ${i + 1} 欄`,
+        poolIds: [...root.querySelectorAll(`input[name=reel-${i}]:checked`)].map((el) => el.value),
+      })),
+    };
+  }
+  return {
+    poolIds: [...root.querySelectorAll('input[name="poolIds"]:checked')].map((el) => el.value),
+  };
+}
+
+function pickerIsValid(gameId, selection) {
+  if (gameId === "slots") {
+    return (selection.reels || []).every((reel) => countItems(reel.poolIds) > 0);
+  }
+  return countItems(selection.poolIds) > 0;
+}
+
+function pickerSummary(gameId, selection) {
+  if (gameId === "slots") {
+    const parts = (selection.reels || []).map((reel) => {
+      const names = store
+        .getPools()
+        .filter((p) => (reel.poolIds || []).includes(p.id))
+        .map((p) => p.name);
+      const n = countItems(reel.poolIds);
+      return `${reel.label || "欄"}：${names.length ? names.join("、") : "尚未選擇"}（${n} 則）`;
+    });
+    return parts.join(" ／ ");
+  }
+  const names = store.getPools().filter((p) => (selection.poolIds || []).includes(p.id)).map((p) => p.name);
+  const n = countItems(selection.poolIds);
+  if (!names.length) return "請至少選擇一個有項目的題庫";
+  return `已選 ${names.join("、")}，共 ${n} 則項目`;
+}
+
+function poolCheckList(selected, name) {
+  const pools = store.getPools();
+  if (!pools.length) return `<div class="empty">還沒有題庫，請先到「題庫管理」新增。</div>`;
+  return pools
+    .map(
+      (p) => `<label class="check">
+        <input type="checkbox" name="${name}" value="${escapeHtml(p.id)}" ${
+          selected.includes(p.id) ? "checked" : ""
+        } />
+        <span class="grow">${escapeHtml(p.name)}</span>
+        <span class="pool-count">${p.items.length} 則</span>
+      </label>`
+    )
+    .join("");
+}
+
+function mountPoolPicker(root, game, ui, onStart) {
+  const settings = store.getGameSettings(game.id);
+  const slots = game.id === "slots";
+  const body = slots
+    ? settings.reels
+        .map(
+          (reel, i) => `<div class="field">
+        <div class="field-label">${escapeHtml(reel.label || `第 ${i + 1} 欄`)}（可複選合併）</div>
+        <div class="check-list">${poolCheckList(reel.poolIds || [], `reel-${i}`)}</div>
+      </div>`
+        )
+        .join("")
+    : `<div class="check-list">${poolCheckList(settings.poolIds || [], "poolIds")}</div>`;
+
+  const hint = slots
+    ? "為三個轉輪各選題庫，每一欄都要有項目才能開始。可複選合併。"
+    : "可一次勾選多個題庫，項目會混合在一起抽。";
+
+  root.innerHTML = `
+    <h2 class="picker-title">選擇題庫</h2>
+    <p class="hint">${hint}</p>
+    ${body}
+    <p class="faint" data-summary></p>
+    <div class="stack" style="margin-top:16px">
+      <button type="button" class="btn btn-primary btn-block" data-act="start">開始遊戲</button>
+    </div>`;
+
+  const startBtn = root.querySelector("[data-act=start]");
+  const summary = root.querySelector("[data-summary]");
+
+  const refresh = () => {
+    const selection = readPickerSelection(root, game.id);
+    const valid = pickerIsValid(game.id, selection);
+    startBtn.disabled = !valid;
+    summary.textContent = pickerSummary(game.id, selection);
+  };
+
+  root.querySelectorAll('input[type=checkbox]').forEach((input) => {
+    input.addEventListener("change", refresh);
+  });
+  startBtn.addEventListener("click", () => {
+    const selection = readPickerSelection(root, game.id);
+    if (!pickerIsValid(game.id, selection)) return;
+    store.setGameSettings(game.id, selection);
+    if (game.id === "grid") store.setGridState(null);
+    if (game.id === "board") store.setBoardState(null);
+    haptic(10);
+    onStart();
+  });
+  refresh();
 }
 
 /* ---------------- Wheel ---------------- */
@@ -182,12 +350,11 @@ function mountWheel(root, ui, game) {
         <div class="wheel-hub" aria-hidden="true"></div>
       </div>
       <div data-result></div>
-      <div class="game-actions">
-        <button type="button" class="btn btn-primary btn-block" data-act="spin">旋轉轉盤</button>
-      </div>`;
+      ${actionsHtml('<button type="button" class="btn btn-primary btn-block" data-act="spin">旋轉轉盤</button>')}`;
     const canvas = root.querySelector("canvas");
     const resultEl = root.querySelector("[data-result]");
     const btn = root.querySelector("[data-act=spin]");
+    bindChangePools(root, ui);
     drawWheel(canvas, items, 0);
     let angle = 0;
     let busy = false;
@@ -207,7 +374,8 @@ function mountWheel(root, ui, game) {
       let delta = wanted - current;
       if (delta < 0) delta += 360;
       angle += 360 * 6 + delta + (Math.random() * 6 - 3);
-      canvas.style.transition = "transform 4.2s cubic-bezier(0.12, 0.7, 0.08, 1)";
+      const spinMs = delay(4300);
+      canvas.style.transition = `transform ${spinMs / 1000}s cubic-bezier(0.12, 0.7, 0.08, 1)`;
       canvas.style.transform = `rotate(${angle}deg)`;
       window.setTimeout(() => {
         haptic([18, 40, 28]);
@@ -216,7 +384,7 @@ function mountWheel(root, ui, game) {
         btn.disabled = false;
         btn.textContent = "再轉一次";
         busy = false;
-      }, 4300);
+      }, spinMs);
     });
   };
   render();
@@ -318,15 +486,13 @@ function mountCards(root, ui, game) {
         </div>
       </div>
       <div data-result></div>
-      <div class="game-actions">
-        ${
-          flipped || !current
-            ? `<button type="button" class="btn btn-primary btn-block" data-act="next">${
-                deck.length ? "再抽一張" : "重新洗牌並抽"
-              }</button>`
-            : `<button type="button" class="btn btn-primary btn-block" data-act="flip">翻開這張卡</button>`
-        }
-      </div>`;
+      ${actionsHtml(
+        flipped || !current
+          ? `<button type="button" class="btn btn-primary btn-block" data-act="next">${
+              deck.length ? "再抽一張" : "重新洗牌並抽"
+            }</button>`
+          : `<button type="button" class="btn btn-primary btn-block" data-act="flip">翻開這張卡</button>`
+      )}`;
     const card = root.querySelector(".draw-card");
     const flip = () => {
       if (flipped || !current) return;
@@ -334,7 +500,7 @@ function mountCards(root, ui, game) {
       haptic(18);
       card.classList.add("flipped");
       lastEntry = record(ui, game, current.text);
-      window.setTimeout(paint, 650);
+      window.setTimeout(paint, delay(650));
     };
     card?.addEventListener("click", flip);
     card?.addEventListener("keydown", (e) => {
@@ -352,6 +518,7 @@ function mountCards(root, ui, game) {
       paint();
     });
     if (flipped && lastEntry) paintResult(root.querySelector("[data-result]"), lastEntry, ui);
+    bindChangePools(root, ui);
   };
 
   let lastEntry = null;
@@ -404,9 +571,7 @@ function mountGrid(root, ui, game) {
       <p class="hint">已揭開 ${opened} / ${state.cells.length} 格。點尚未開啟的格子揭曉任務。</p>
       <div class="poke-grid" style="grid-template-columns:repeat(${state.cols},1fr)"></div>
       <div data-result></div>
-      <div class="game-actions">
-        <button type="button" class="btn btn-block" data-act="reset">重新洗牌格子</button>
-      </div>`;
+      ${actionsHtml('<button type="button" class="btn btn-block" data-act="reset">重新洗牌格子</button>')}`;
     const grid = root.querySelector(".poke-grid");
     state.cells.forEach((cell, index) => {
       const btn = document.createElement("button");
@@ -427,6 +592,7 @@ function mountGrid(root, ui, game) {
     if (justIndex >= 0 && lastEntry) {
       paintResult(root.querySelector("[data-result]"), lastEntry, ui);
     }
+    bindChangePools(root, ui);
     root.querySelector("[data-act=reset]").addEventListener("click", () => {
       ui.confirm({
         title: "重新洗牌格子？",
@@ -458,9 +624,7 @@ function mountBox(root, ui, game) {
       <p class="hint">${openedIndex < 0 ? "選一個盒子打開。" : "開過了，要再擺一輪新的盒子嗎？"}</p>
       <div class="boxes-row"></div>
       <div data-result></div>
-      <div class="game-actions">
-        <button type="button" class="btn ${openedIndex < 0 ? "btn-ghost" : "btn-primary"} btn-block" data-act="reset">再擺三盒</button>
-      </div>`;
+      ${actionsHtml(`<button type="button" class="btn ${openedIndex < 0 ? "btn-ghost" : "btn-primary"} btn-block" data-act="reset">再擺三盒</button>`)}`;
     const row = root.querySelector(".boxes-row");
     for (let i = 0; i < 3; i += 1) {
       const btn = document.createElement("button");
@@ -475,7 +639,7 @@ function mountBox(root, ui, game) {
           haptic([8, 30, 20, 40, 35]);
           btn.classList.add("opened");
           lastEntry = record(ui, game, picked.text);
-          window.setTimeout(() => layout(i), 520);
+          window.setTimeout(() => layout(i), delay(520));
         });
       }
       row.appendChild(btn);
@@ -483,6 +647,7 @@ function mountBox(root, ui, game) {
     if (openedIndex >= 0 && lastEntry) {
       paintResult(root.querySelector("[data-result]"), lastEntry, ui);
     }
+    bindChangePools(root, ui);
     root.querySelector("[data-act=reset]").addEventListener("click", () => {
       lastEntry = null;
       haptic(10);
@@ -556,27 +721,27 @@ function mountDice(root, ui, game) {
       <div class="dice-row">${dieMarkup().repeat(count)}</div>
       ${list}
       <div data-result></div>
-      <div class="game-actions">
-        <button type="button" class="btn btn-primary btn-block" data-act="roll">${lastEntry ? "再擲一次" : "擲骰"}</button>
-      </div>`;
+      ${actionsHtml(`<button type="button" class="btn btn-primary btn-block" data-act="roll">${lastEntry ? "再擲一次" : "擲骰"}</button>`)}`;
     const dice = [...root.querySelectorAll(".die")];
     dice.forEach((die, i) => {
       const shown = lastRolls[i] || (i === 1 ? 2 : 1);
       die.style.transform = dieTransform(shown);
     });
     if (lastEntry) paintResult(root.querySelector("[data-result]"), lastEntry, ui);
+    bindChangePools(root, ui);
     const btn = root.querySelector("[data-act=roll]");
     btn.addEventListener("click", () => {
       btn.disabled = true;
       haptic(12);
       const rolls = dice.map(() => 1 + Math.floor(Math.random() * 6));
+      const rollMs = delay(1150);
       dice.forEach((die, i) => {
         const spinX = 360 * (4 + i);
         const spinY = 360 * (3 + i);
         die.style.transition = "none";
         die.style.transform = `rotateX(${spinX - 240}deg) rotateY(${spinY + 160}deg)`;
         void die.offsetWidth;
-        die.style.transition = "transform 1.15s cubic-bezier(0.2, 0.6, 0.2, 1)";
+        die.style.transition = `transform ${rollMs / 1000}s cubic-bezier(0.2, 0.6, 0.2, 1)`;
         die.style.transform = dieTransform(rolls[i], spinX, spinY);
       });
 
@@ -604,7 +769,7 @@ function mountDice(root, ui, game) {
         lastRolls = rolls;
         lastEntry = record(ui, game, text);
         paint(hit, text);
-      }, 1250);
+      }, rollMs + 80);
     });
   };
   let lastEntry = null;
@@ -633,9 +798,7 @@ function mountSlots(root, ui, game) {
     root.innerHTML = `
       <div class="slot-machine"></div>
       <div data-result>${locked ? resultBlock(locked) : ""}</div>
-      <div class="game-actions">
-        <button type="button" class="btn btn-primary btn-block" data-act="spin">拉桿開始</button>
-      </div>`;
+      ${actionsHtml('<button type="button" class="btn btn-primary btn-block" data-act="spin">拉桿開始</button>')}`;
     const machine = root.querySelector(".slot-machine");
     const strips = [];
     reelsMeta.forEach((reel, i) => {
@@ -658,6 +821,7 @@ function mountSlots(root, ui, game) {
     });
 
     const btn = root.querySelector("[data-act=spin]");
+    bindChangePools(root, ui);
     btn.addEventListener("click", () => {
       btn.disabled = true;
       haptic(12);
@@ -675,7 +839,8 @@ function mountSlots(root, ui, game) {
         entry.strip.style.transition = "none";
         entry.strip.style.transform = "translateY(0px)";
         void entry.strip.offsetWidth;
-        entry.strip.style.transition = `transform ${1.4 + i * 0.35}s cubic-bezier(0.12, 0.7, 0.08, 1)`;
+        const spinMs = delay(1400 + i * 350);
+        entry.strip.style.transition = `transform ${spinMs / 1000}s cubic-bezier(0.12, 0.7, 0.08, 1)`;
         entry.strip.style.transform = `translateY(${y}px)`;
       });
       window.setTimeout(() => {
@@ -684,7 +849,7 @@ function mountSlots(root, ui, game) {
         paintResult(root.querySelector("[data-result]"), record(ui, game, text), ui);
         btn.disabled = false;
         btn.textContent = "再拉一次";
-      }, 1400 + 2 * 350 + 80);
+      }, delay(1400 + 2 * 350 + 80));
     });
   };
   paint();
@@ -751,10 +916,8 @@ function mountBoard(root, ui, game) {
         <div class="board" aria-label="大富翁棋盤"></div>
       </div>
       <div data-result>${resultText ? resultBlock(resultText) : ""}</div>
-      <div class="game-actions">
-        <button type="button" class="btn btn-primary btn-block" data-act="roll" ${rolling ? "disabled" : ""}>擲骰前進</button>
-        <button type="button" class="btn btn-block" data-act="reset">重新佈局棋盤</button>
-      </div>`;
+      ${actionsHtml(`<button type="button" class="btn btn-primary btn-block" data-act="roll" ${rolling ? "disabled" : ""}>擲骰前進</button>
+        <button type="button" class="btn btn-block" data-act="reset">重新佈局棋盤</button>`)}`;
     const board = root.querySelector(".board");
     BOARD_PATH.forEach(([row, col], i) => {
       const el = document.createElement("div");
@@ -776,6 +939,7 @@ function mountBoard(root, ui, game) {
     center.innerHTML = `<div class="mini-die" data-die>•</div><p>停在第 ${state.position + 1} 格</p>`;
     board.appendChild(center);
 
+    bindChangePools(root, ui);
     root.querySelector("[data-act=roll]").addEventListener("click", async () => {
       const btn = root.querySelector("[data-act=roll]");
       btn.disabled = true;
@@ -787,7 +951,7 @@ function mountBoard(root, ui, game) {
         store.setBoardState(state);
         highlightBoard(board, state.position);
         haptic(8);
-        await wait(220);
+        await wait(delay(220));
       }
       const text = `${state.squares[state.position].text}\n（擲出 ${steps}，停在第 ${state.position + 1} 格）`;
       paintResult(root.querySelector("[data-result]"), record(ui, game, text), ui);

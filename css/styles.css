@@ -1429,3 +1429,21 @@ select:focus {
   user-select: none;
   -webkit-user-select: none;
 }
+
+
+.picker-title {
+  margin: 4px 0 8px;
+  font-size: 1.25rem;
+  text-align: left;
+}
+
+.result-pools {
+  margin-top: 10px;
+  font-size: 0.82rem;
+  font-weight: 650;
+  color: #f9a8d4;
+}
+
+.history-item .meta {
+  margin-top: 4px;
+}

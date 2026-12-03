@@ -43,8 +43,31 @@ function parseRoute() {
   return { name: "home" };
 }
 
-function go(path) {
-  location.hash = path.startsWith("#") ? path : `#${path}`;
+function toHash(path) {
+  if (path.startsWith("#")) return path === "#" ? "#/" : path;
+  return path.startsWith("/") ? `#${path}` : `#/${path}`;
+}
+
+function go(path, { replace = false } = {}) {
+  const hash = toHash(path);
+  if (replace) {
+    history.replaceState(null, "", `${location.pathname}${location.search}${hash}`);
+    render();
+    return;
+  }
+  const current = location.hash || "#/";
+  if (current === hash || (hash === "#/" && (current === "" || current === "#" || current === "#/"))) {
+    render();
+    return;
+  }
+  location.hash = hash;
+}
+
+function enterOwner() {
+  if (parseRoute().name !== "home") {
+    history.replaceState(null, "", `${location.pathname}${location.search}#/`);
+  }
+  go("/owner");
 }
 
 let remoteInfo = null;
@@ -600,7 +623,7 @@ function renderData() {
       },
     });
   });
-  view.querySelector("[data-act=owner]").addEventListener("click", () => go("/owner"));
+  view.querySelector("[data-act=owner]").addEventListener("click", () => enterOwner());
   view.querySelector("[data-act=reset]").addEventListener("click", () => {
     confirm({
       title: "恢復示範題庫？",
@@ -659,10 +682,9 @@ function render() {
 
 backBtn.addEventListener("click", () => {
   const route = parseRoute();
-  if (route.name === "pool") go("/pools");
-  else if (route.name === "owner") go("/data");
-  else if (history.length > 1) history.back();
-  else go("/");
+  if (route.name === "home") return;
+  if (route.name === "pool") go("/pools", { replace: true });
+  else go("/", { replace: true });
 });
 
 function renderOwner() {
@@ -746,7 +768,7 @@ function bindTitleOwnerEntry() {
     window.clearTimeout(timer);
     timer = window.setTimeout(() => {
       haptic(18);
-      go("/owner");
+      enterOwner();
     }, 700);
   };
   const cancel = () => window.clearTimeout(timer);

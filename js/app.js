@@ -275,8 +275,7 @@ const betViews = createBetViews({
   poolStore: store,
 });
 
-function startRoleSwitch() {
-  if (!isOwnerRole()) return;
+function logout() {
   loginState = { role: null, digits: "", error: "", busy: false };
   clearRole();
   go("/", { replace: true });
@@ -460,16 +459,14 @@ function renderHome() {
     }
     ${tip}
     <div class="home-dock">
-      <span class="dock-role">目前身份：<strong>${escapeHtml(role)}</strong></span>
-      <button type="button" class="dock-btn update-row" data-act="update-content" title="${escapeHtml(versionLine)}">
-        更新題庫<span class="badge" data-update-badge hidden>新</span>
-      </button>
-      <button type="button" class="dock-btn" data-go="#/history">歷史紀錄</button>
-      ${
-        isOwnerRole(role)
-          ? '<button type="button" class="dock-btn" data-act="switch-role">切換身份</button>'
-          : ""
-      }
+      <button type="button" class="dock-btn dock-logout" data-act="logout">登出</button>
+      <div class="dock-right">
+        <span class="dock-role">目前身份：<strong>${escapeHtml(role)}</strong></span>
+        <button type="button" class="dock-btn update-row" data-act="update-content" title="${escapeHtml(versionLine)}">
+          更新題庫<span class="badge" data-update-badge hidden>新</span>
+        </button>
+        <button type="button" class="dock-btn" data-go="#/history">歷史紀錄</button>
+      </div>
     </div>`;
 
   view.querySelectorAll("[data-game]").forEach((btn) => {
@@ -485,12 +482,12 @@ function renderHome() {
   view.querySelector("[data-act=update-content]")?.addEventListener("click", () => {
     handleUpdateContent();
   });
-  view.querySelector("[data-act=switch-role]")?.addEventListener("click", () => {
+  view.querySelector("[data-act=logout]")?.addEventListener("click", () => {
     confirm({
-      title: "切換身份？",
-      body: "會回到登入畫面，下次進入需要再輸入 PIN。這台裝置上已儲存的權杖不會被清除。",
-      ok: "切換身份",
-      onOk: startRoleSwitch,
+      title: "登出？",
+      body: "會回到登入畫面，下次進入需要再輸入 PIN。這台裝置上已儲存的權杖和賭約不會被清除。",
+      ok: "登出",
+      onOk: logout,
     });
   });
   updateContentBadge();

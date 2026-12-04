@@ -25,11 +25,11 @@ assert(isOwnerRole() === true, "D is the owner role");
 assert(setRole("mitive") === "mitive", "saves mitive");
 assert(getRole() === "mitive");
 assert(isOwnerRole() === false, "mitive is not owner");
-assert(clearRole() === "mitive", "mitive cannot clear the saved role");
-assert(getRole() === "mitive", "mitive role stays after clearRole");
+clearRole();
+assert(getRole() === null, "mitive can log out");
 setRole("D");
 clearRole();
-assert(getRole() === null, "D can clear the role to switch identity");
+assert(getRole() === null, "D can log out");
 
 assert(isRole("D") && isRole("mitive") && !isRole("owner"), "known roles only");
 

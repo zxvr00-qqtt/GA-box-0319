@@ -1526,21 +1526,29 @@ select:focus {
 
 .home-dock {
   position: fixed;
+  left: max(12px, var(--safe-l));
   right: max(12px, var(--safe-r));
   bottom: max(12px, var(--safe-b));
   z-index: 30;
   display: flex;
-  justify-content: flex-end;
+  justify-content: space-between;
   align-items: center;
-  flex-wrap: wrap;
   gap: 6px;
-  max-width: min(520px, calc(100vw - max(12px, var(--safe-l)) - max(12px, var(--safe-r))));
   padding: 6px;
   border-radius: 18px;
   background: rgba(16, 10, 22, 0.86);
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
+}
+
+.dock-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
 }
 
 .dock-role {

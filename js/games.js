@@ -8,6 +8,8 @@ import {
   drawDiceItems,
   formatPoolLabel,
   poolNamesFromSettings,
+  clampGridSize,
+  gridSizeFromSettings,
 } from "./store.js";
 import {
   duelStore,
@@ -220,7 +222,7 @@ export function mountGame(gameId, root, ui, options = {}) {
   const showPicker = () => {
     root.innerHTML = "";
     const screen = document.createElement("div");
-    screen.className = `game-screen pool-picker game-${gameId}`;
+    screen.className = `game-screen pool-picker game-id-${gameId}`;
     root.appendChild(screen);
     mountPoolPicker(screen, game, ui, showPlay);
   };
@@ -228,7 +230,7 @@ export function mountGame(gameId, root, ui, options = {}) {
   const showPlay = () => {
     root.innerHTML = "";
     const screen = document.createElement("div");
-    screen.className = `game-screen game-${gameId} is-playing`;
+    screen.className = `game-screen game-id-${gameId} is-playing`;
     root.appendChild(screen);
     mounts[gameId](screen, { ...ui, changePools: showPicker }, game);
   };
@@ -556,56 +558,125 @@ function mountCards(root, ui, game) {
 }
 
 /* ---------------- Grid ---------------- */
-function gridSignature(settings, items) {
-  const ids = items.map((i) => i.id).join(",");
-  return `${settings.rows}x${settings.cols}|${(settings.poolIds || []).join(",")}|${ids}`;
+export function gridSizeOf(settings) {
+  return gridSizeFromSettings(settings, 4);
 }
 
-function buildGridState(settings, items) {
-  const total = settings.rows * settings.cols;
+function gridSignature(settings, items) {
+  const size = gridSizeOf(settings);
+  const ids = items.map((i) => i.id).join(",");
+  return `${size}x${size}|${(settings.poolIds || []).join(",")}|${ids}`;
+}
+
+export function buildGridState(settings, items, random = Math.random) {
+  const size = gridSizeOf(settings);
+  const total = size * size;
+  const bag = shuffle(weightedBag(items), random);
   const cells = [];
-  const bag = shuffle(weightedBag(items));
   for (let i = 0; i < total; i += 1) {
-    const item = bag[i % bag.length];
-    cells.push({ text: item.text, poolName: item.poolName, opened: false });
-  }
-  if (bag.length && total > bag.length) {
-    // already cycling; fine
+    const item = bag[i % Math.max(bag.length, 1)] || { text: "", poolName: "" };
+    cells.push({ text: item.text || "", poolName: item.poolName || "", opened: false });
   }
   return {
     signature: gridSignature(settings, items),
-    rows: settings.rows,
-    cols: settings.cols,
+    size,
+    rows: size,
+    cols: size,
     cells,
   };
 }
 
+/** Reassign remaining prizes among unopened cells. Opened cells stay put. */
+export function shuffleRemainingCells(cells, random = Math.random) {
+  const list = Array.isArray(cells) ? cells.map((cell) => ({ ...cell })) : [];
+  const closed = [];
+  for (let i = 0; i < list.length; i += 1) {
+    if (!list[i].opened) closed.push(i);
+  }
+  const prizes = shuffle(
+    closed.map((i) => ({ text: list[i].text, poolName: list[i].poolName })),
+    random
+  );
+  closed.forEach((index, i) => {
+    list[index] = {
+      ...list[index],
+      text: prizes[i].text,
+      poolName: prizes[i].poolName,
+      opened: false,
+    };
+  });
+  return list;
+}
+
 function mountGrid(root, ui, game) {
-  const settings = store.getGameSettings(game.id);
-  const items = itemsForGame(game.id);
-  if (!items.length) {
+  const roleOf = () => ui.getRole?.() || null;
+  const canSetup = () => canConfigureGame(roleOf());
+  const items = () => itemsForGame(game.id);
+  const settingsOf = () => store.getGameSettings(game.id);
+
+  if (!items().length) {
     emptyHint(root, "格子還沒有內容。請在設定裡勾選題庫，或先到「題庫管理」加入項目。", ui);
     return;
   }
+
   let state = store.getGridState();
-  if (!state || state.signature !== gridSignature(settings, items)) {
-    state = buildGridState(settings, items);
+  if (
+    !state ||
+    state.signature !== gridSignature(settingsOf(), items()) ||
+    !Array.isArray(state.cells) ||
+    state.cells.length !== gridSizeOf(settingsOf()) ** 2
+  ) {
+    state = buildGridState(settingsOf(), items());
     store.setGridState(state);
   }
 
+  const applyState = (next) => {
+    state = next;
+    store.setGridState(state);
+  };
+
+  const refill = () => {
+    applyState(buildGridState(settingsOf(), items()));
+    lastEntry = null;
+  };
+
   const paint = (justIndex = -1) => {
-    const opened = state.cells.filter((c) => c.opened).length;
+    const size = state.size || gridSizeOf(settingsOf());
+    const opened = state.cells.filter((cell) => cell.opened).length;
+    const lastText = lastEntry?.text || "";
+    const sizeBar = canSetup()
+      ? `<div class="seg poke-size" data-seg="gridSize">
+          ${[2, 3, 4, 5, 6, 7, 8, 9]
+            .map((n) => `<button type="button" data-v="${n}" class="${size === n ? "on" : ""}">${n}</button>`)
+            .join("")}
+        </div>`
+      : "";
+    const resetBtn = canSetup()
+      ? `<button type="button" class="btn btn-ghost btn-block" data-act="reset">重置</button>`
+      : "";
+
     root.innerHTML = `
-      <p class="hint">已揭開 ${opened} / ${state.cells.length} 格。點尚未開啟的格子揭曉任務。</p>
-      <div class="poke-grid" style="grid-template-columns:repeat(${state.cols},1fr)"></div>
-      <div data-result></div>
-      ${actionsHtml('<button type="button" class="btn btn-block" data-act="reset">重新洗牌格子</button>', ui)}`;
+      ${sizeBar}
+      <div class="poke-grid" style="grid-template-columns:repeat(${size},minmax(0,1fr))" data-size="${size}"></div>
+      <article class="poke-result${lastText ? "" : " is-empty"}">
+        <span class="label">開獎</span>
+        <span class="text">${lastText ? escapeHtml(lastText) : ""}</span>
+      </article>
+      <div class="poke-actions">
+        <button type="button" class="btn poke-copy" data-act="copy" ${lastText ? "" : "disabled"}>COPY</button>
+        <button type="button" class="btn poke-shuffle" data-act="shuffle">洗牌</button>
+      </div>
+      ${resetBtn}`;
+
     const grid = root.querySelector(".poke-grid");
     state.cells.forEach((cell, index) => {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = `poke-cell${cell.opened ? " opened" : ""}${index === justIndex ? " just-opened" : ""}`;
-      btn.innerHTML = `<span class="reveal">${escapeHtml(cell.text)}</span><span class="cover">${index + 1}</span>`;
+      btn.setAttribute("aria-label", cell.opened ? cell.text : "未開啟的格子");
+      btn.innerHTML = cell.opened
+        ? `<span class="reveal">${escapeHtml(cell.text)}</span>`
+        : `<span class="cover"></span>`;
       if (!cell.opened) {
         btn.addEventListener("click", () => {
           cell.opened = true;
@@ -617,24 +688,63 @@ function mountGrid(root, ui, game) {
       }
       grid.appendChild(btn);
     });
-    if (justIndex >= 0 && lastEntry) {
-      paintResult(root.querySelector("[data-result]"), lastEntry, ui);
-    }
-    bindChangePools(root, ui);
-    root.querySelector("[data-act=reset]").addEventListener("click", () => {
+
+    root.querySelectorAll("[data-seg=gridSize] button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (!canSetup()) return;
+        const next = clampGridSize(btn.dataset.v, size);
+        if (next === size) return;
+        const change = () => {
+          store.setGameSettings(game.id, { size: next });
+          refill();
+          haptic(10);
+          paint();
+        };
+        if (opened) {
+          ui.confirm({
+            title: `改成 ${next}×${next}？`,
+            body: "會重新從題庫配獎，並把所有格子蓋上。",
+            ok: "改大小",
+            onOk: change,
+          });
+        } else change();
+      });
+    });
+
+    root.querySelector("[data-act=copy]")?.addEventListener("click", () => {
+      if (!lastText) return;
+      if (ui.copyText) ui.copyText(lastText, "已複製");
+      else ui.copyResult?.({ text: lastText });
+    });
+
+    root.querySelector("[data-act=shuffle]")?.addEventListener("click", () => {
+      const closed = state.cells.filter((cell) => !cell.opened).length;
+      if (closed < 2) {
+        ui.toast?.("剩下不到兩格，不用洗牌");
+        return;
+      }
+      applyState({ ...state, cells: shuffleRemainingCells(state.cells) });
+      haptic(10);
+      ui.toast?.("已把剩下的獎重新分到未開的格子");
+      paint();
+    });
+
+    root.querySelector("[data-act=reset]")?.addEventListener("click", () => {
+      if (!canSetup()) return;
       ui.confirm({
-        title: "重新洗牌格子？",
-        body: "所有已揭開的格子會重新蓋上，並重新分配題目。",
-        ok: "重新洗牌",
+        title: "重置格子？",
+        body: "會重新從題庫配獎，並把所有格子蓋上。已揭開的也會清掉。這不是洗牌。",
+        ok: "重置",
+        danger: true,
         onOk: () => {
-          state = buildGridState(store.getGameSettings(game.id), itemsForGame(game.id));
-          store.setGridState(state);
+          refill();
           haptic(12);
           paint();
         },
       });
     });
   };
+
   let lastEntry = null;
   paint();
 }
@@ -1288,24 +1398,17 @@ export function settingsFormHtml(gameId) {
       <p class="faint">每顆骰子會從題庫抽出一個項目，和遊戲畫面裡的選擇是同一項設定。</p>`;
   }
   if (gameId === "grid") {
+    const size = gridSizeOf(settings);
     extra = `
       <div class="field">
-        <div class="field-label">列數 × 欄數</div>
-        <div class="seg" data-seg="shape">
-          ${[
-            [3, 3],
-            [3, 4],
-            [4, 4],
-            [4, 5],
-            [5, 5],
-          ]
-            .map(([r, c]) => {
-              const on = settings.rows === r && settings.cols === c;
-              return `<button type="button" data-v="${r}x${c}" class="${on ? "on" : ""}">${r}×${c}</button>`;
-            })
+        <div class="field-label">格子大小</div>
+        <div class="seg poke-size" data-seg="gridSize">
+          ${[2, 3, 4, 5, 6, 7, 8, 9]
+            .map((n) => `<button type="button" data-v="${n}" class="${size === n ? "on" : ""}">${n}×${n}</button>`)
             .join("")}
         </div>
-      </div>`;
+      </div>
+      <p class="faint">和遊戲畫面最上面的 2–9 是同一項設定。改了會重新配獎。要讓 mitive 用新的大小，請到「主人模式」發布。</p>`;
   }
   if (gameId === "board") {
     extra = `<p class="faint">棋盤固定 20 格，會從勾選的題庫混合後填滿。若要立刻重排，請到遊戲畫面按「重新佈局棋盤」。</p>`;
@@ -1327,6 +1430,7 @@ export function bindSettingsExtras(sheet) {
 }
 
 export function readSettingsForm(gameId, sheet) {
+  const settings = store.getGameSettings(gameId);
   if (gameId === "slots") {
     const reels = [0, 1, 2].map((i) => ({
       label: sheet.querySelector(`[name=reel-label-${i}]`)?.value.trim() || `第 ${i + 1} 欄`,
@@ -1341,10 +1445,8 @@ export function readSettingsForm(gameId, sheet) {
     patch.diceCount = clampDiceCount(count);
   }
   if (gameId === "grid") {
-    const shape = sheet.querySelector("[data-seg=shape] button.on")?.dataset.v || "4x4";
-    const [rows, cols] = shape.split("x").map((n) => Number(n));
-    patch.rows = rows;
-    patch.cols = cols;
+    const picked = sheet.querySelector("[data-seg=gridSize] button.on")?.dataset.v;
+    patch.size = clampGridSize(picked, gridSizeOf(settings));
   }
   return patch;
 }

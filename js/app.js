@@ -825,7 +825,7 @@ function renderGame(id) {
   const canSetup = canConfigureGame(getRole());
   setChrome({
     title: game.name,
-    subtitle: game.typeLabel,
+    subtitle: id === "grid" ? undefined : game.typeLabel,
     back: true,
     extraLabel: canSetup ? "遊戲設定" : undefined,
     onExtra: canSetup ? () => openSettings(id) : undefined,
@@ -838,6 +838,7 @@ function renderGame(id) {
     confirm,
     toast,
     copyResult: (entry) => copyText(formatResultCopy(entry)),
+    copyText,
     onResult: () => {},
     getRole,
     notice,

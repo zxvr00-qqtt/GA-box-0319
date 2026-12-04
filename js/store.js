@@ -96,7 +96,7 @@ export function buildDefaultData() {
     gameSettings: {
       wheel: { poolIds: ["adventure", "task"] },
       cards: { poolIds: ["adventure", "task"] },
-      grid: { poolIds: ["adventure", "truth", "task"], rows: 4, cols: 4 },
+      grid: { poolIds: ["adventure", "truth", "task"], size: 4, rows: 4, cols: 4 },
       dice: { poolIds: ["exercise"], diceCount: 1, mode: "index" },
       slots: {
         reels: [
@@ -153,7 +153,31 @@ function defaultSettingsFor(gameId) {
   return buildDefaultData().gameSettings[gameId];
 }
 
+export function clampGridSize(value, fallback = 4) {
+  const n = Number.parseInt(value, 10);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(9, Math.max(2, n));
+}
+
+/** Prefer explicit size; keep a square rows×cols; otherwise fall back to 3×3. */
+export function gridSizeFromSettings(raw, fallback = 4) {
+  if (!raw || typeof raw !== "object") return clampGridSize(fallback, 4);
+  if (raw.size != null && String(raw.size).trim() !== "") {
+    return clampGridSize(raw.size, fallback);
+  }
+  const rows = Number.parseInt(raw.rows, 10);
+  const cols = Number.parseInt(raw.cols, 10);
+  if (Number.isFinite(rows) && Number.isFinite(cols)) {
+    if (rows === cols) return clampGridSize(rows, fallback);
+    return 3;
+  }
+  if (Number.isFinite(rows)) return clampGridSize(rows, fallback);
+  if (Number.isFinite(cols)) return clampGridSize(cols, fallback);
+  return clampGridSize(fallback, 4);
+}
+
 function sanitizeGameSettings(raw) {
+
   const base = buildDefaultData().gameSettings;
   if (!isPlainObject(raw)) return base;
   const next = { ...base };
@@ -180,8 +204,10 @@ function sanitizeGameSettings(raw) {
       poolIds: sanitizeIdList(incoming.poolIds, fallback.poolIds),
     };
     if (id === "grid") {
-      merged.rows = clampInt(incoming.rows, 2, 6, fallback.rows);
-      merged.cols = clampInt(incoming.cols, 2, 6, fallback.cols);
+      const size = gridSizeFromSettings(incoming, fallback.size || 4);
+      merged.size = size;
+      merged.rows = size;
+      merged.cols = size;
     }
     if (id === "dice") {
       merged.diceCount = clampInt(incoming.diceCount, 1, 6, fallback.diceCount || 1);

@@ -42,11 +42,11 @@ export const GAMES = [
     desc: "點開格子揭曉任務，開過的會留下",
   },
   {
-    id: "box",
-    name: "開盲盒",
+    id: "kuji",
+    name: "一番賞",
     type: 1,
     typeLabel: "第 1 類・抽出一項",
-    desc: "選一個盒子打開，看看裡面是什麼",
+    desc: "A～L 賞一整套籤，抽過不放回，抽完送最後賞",
   },
   {
     id: "dice",
@@ -89,8 +89,8 @@ export function iconSvg(id) {
       '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="7" y="4" width="11" height="15" rx="2"/><path d="M6 7c-1.4.4-2 1.4-2 3v8a2 2 0 0 0 2 2h8"/></svg>',
     grid:
       '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 12h16M12 4v16"/></svg>',
-    box:
-      '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 9.5h16v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-9Z"/><path d="M4 9.5 7 4h10l3 5.5M12 4v16"/></svg>',
+    kuji:
+      '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 8.5a1.8 1.8 0 0 0 0 3.6V16a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 16v-3.9a1.8 1.8 0 0 0 0-3.6V6.5A1.5 1.5 0 0 0 18.5 5h-13A1.5 1.5 0 0 0 4 6.5v2Z"/><path d="m12 8.2.9 1.9 2.1.3-1.5 1.5.4 2.1-1.9-1-1.9 1 .4-2.1L9 10.4l2.1-.3.9-1.9Z"/></svg>',
     dice:
       '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="3"/><circle cx="9" cy="9" r="1.1" fill="currentColor"/><circle cx="15" cy="15" r="1.1" fill="currentColor"/><circle cx="15" cy="9" r="1.1" fill="currentColor"/></svg>',
     slots:
@@ -108,7 +108,7 @@ export function iconSvg(id) {
     owner:
       '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="3.2"/><path d="M6.5 19.5c.6-3.2 2.6-5 5.5-5s4.9 1.8 5.5 5"/></svg>',
   };
-  return icons[id] || icons.box;
+  return icons[id] || icons.kuji;
 }
 
 function itemsForGame(gameId) {
@@ -191,7 +191,6 @@ const mounts = {
   wheel: mountWheel,
   cards: mountCards,
   grid: mountGrid,
-  box: mountBox,
   dice: mountDice,
   slots: mountSlots,
   board: mountBoard,
@@ -623,52 +622,6 @@ function mountGrid(root, ui, game) {
   };
   let lastEntry = null;
   paint();
-}
-
-/* ---------------- Blind box ---------------- */
-function mountBox(root, ui, game) {
-  let lastEntry = null;
-  const layout = (openedIndex = -1) => {
-    const items = itemsForGame(game.id);
-    if (!items.length) {
-      emptyHint(root, "盲盒是空的。請在設定裡勾選題庫，或先到「題庫管理」加入項目。", ui);
-      return;
-    }
-    root.innerHTML = `
-      <p class="hint">${openedIndex < 0 ? "選一個盒子打開。" : "開過了，要再擺一輪新的盒子嗎？"}</p>
-      <div class="boxes-row"></div>
-      <div data-result></div>
-      ${actionsHtml(`<button type="button" class="btn ${openedIndex < 0 ? "btn-ghost" : "btn-primary"} btn-block" data-act="reset">再擺三盒</button>`)}`;
-    const row = root.querySelector(".boxes-row");
-    for (let i = 0; i < 3; i += 1) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = `mystery-box${openedIndex === i ? " opened" : ""}${openedIndex >= 0 && openedIndex !== i ? " dimmed" : ""}`;
-      btn.disabled = openedIndex >= 0;
-      btn.innerHTML = `<div class="box-visual"><div class="box-lid"></div><div class="box-bow"></div><div class="box-ribbon"></div><div class="box-body"></div></div><span>盒子 ${i + 1}</span>`;
-      if (openedIndex < 0) {
-        btn.addEventListener("click", () => {
-          const picked = weightedPick(items);
-          if (!picked) return;
-          haptic([8, 30, 20, 40, 35]);
-          btn.classList.add("opened");
-          lastEntry = record(ui, game, picked.text);
-          window.setTimeout(() => layout(i), delay(520));
-        });
-      }
-      row.appendChild(btn);
-    }
-    if (openedIndex >= 0 && lastEntry) {
-      paintResult(root.querySelector("[data-result]"), lastEntry, ui);
-    }
-    bindChangePools(root, ui);
-    root.querySelector("[data-act=reset]").addEventListener("click", () => {
-      lastEntry = null;
-      haptic(10);
-      layout();
-    });
-  };
-  layout();
 }
 
 /* ---------------- Dice ---------------- */

@@ -42,6 +42,8 @@ assert(canAccessRoute({ name: "game" }, "mitive"));
 assert(canAccessRoute({ name: "history" }, "mitive"));
 assert(!canAccessRoute({ name: "owner" }, "mitive"), "mitive cannot open owner");
 assert(!canAccessRoute({ name: "pools" }, "mitive"), "mitive cannot open pools");
+assert(canAccessRoute({ name: "kujiSetup" }, "D"), "D can open kuji setup");
+assert(!canAccessRoute({ name: "kujiSetup" }, "mitive"), "mitive cannot open kuji setup");
 assert(!canAccessRoute({ name: "pool" }, "mitive"), "mitive cannot open pool edit");
 assert(!canAccessRoute({ name: "data" }, "mitive"), "mitive cannot open import");
 assert(canAccessRoute({ name: "bets" }, "mitive") && canAccessRoute({ name: "bet" }, "mitive"), "mitive can use bets");

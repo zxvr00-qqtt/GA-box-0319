@@ -1,8 +1,10 @@
+import { defaultKujiConfig, sanitizeKujiConfig } from "./kuji.js";
+
 const STORAGE_KEY = "task-game-box-v1";
 const CONTENT_META_KEY = "task-game-box-content-meta-v1";
 const OWNER_KEY = "task-game-box-owner-v1";
 
-export const GAME_IDS = ["wheel", "cards", "grid", "box", "dice", "slots", "board"];
+export const GAME_IDS = ["wheel", "cards", "grid", "dice", "slots", "board"];
 
 export const DEFAULT_POOL_DEFS = [
   {
@@ -95,7 +97,6 @@ export function buildDefaultData() {
       wheel: { poolIds: ["adventure", "task"] },
       cards: { poolIds: ["adventure", "task"] },
       grid: { poolIds: ["adventure", "truth", "task"], rows: 4, cols: 4 },
-      box: { poolIds: ["adventure", "task"] },
       dice: { poolIds: ["exercise"], diceCount: 1, mode: "index" },
       slots: {
         reels: [
@@ -106,6 +107,7 @@ export function buildDefaultData() {
       },
       board: { poolIds: ["adventure", "truth", "task", "penalty", "exercise"], squareCount: 20 },
     },
+    kuji: defaultKujiConfig(),
     history: [],
     gridState: null,
     boardState: null,
@@ -232,6 +234,7 @@ export function normalizeData(raw) {
     version: 1,
     pools: pools.length ? pools : defaults.pools,
     gameSettings: sanitizeGameSettings(raw.gameSettings),
+    kuji: isPlainObject(raw.kuji) ? sanitizeKujiConfig(raw.kuji) : defaults.kuji,
     history: sanitizeHistory(raw.history),
     gridState: isPlainObject(raw.gridState) ? raw.gridState : null,
     boardState: isPlainObject(raw.boardState) ? raw.boardState : null,
@@ -402,6 +405,7 @@ function prunePoolRefs() {
       settings.poolIds = keep(settings.poolIds);
     }
   }
+  if (data.kuji) data.kuji.lastPrize.poolIds = keep(data.kuji.lastPrize.poolIds);
 }
 
 export const store = {
@@ -557,6 +561,16 @@ export const store = {
     return entry;
   },
 
+  getKujiConfig() {
+    return data.kuji;
+  },
+
+  setKujiConfig(config) {
+    data.kuji = sanitizeKujiConfig(config);
+    persist(data);
+    return data.kuji;
+  },
+
   getHistory() {
     return data.history;
   },
@@ -591,6 +605,7 @@ export const store = {
       exportedAt: new Date().toISOString(),
       pools: data.pools,
       gameSettings: data.gameSettings,
+      kuji: data.kuji,
       history: data.history,
       gridState: data.gridState,
       boardState: data.boardState,
@@ -635,6 +650,8 @@ export const store = {
     data = normalizeData({
       pools: payload.pools,
       gameSettings: payload.gameSettings,
+      // An older content.json has no 一番賞 box: keep the one on this device.
+      kuji: isPlainObject(payload.kuji) ? payload.kuji : data.kuji,
       history: data.history,
       gridState: null,
       boardState: null,

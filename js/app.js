@@ -2,6 +2,7 @@ import { store, formatTaipei, formatResultCopy } from "./store.js";
 import { getRole, setRole, clearRole, verifyRolePin, isOwnerRole, canAccessRoute } from "./auth.js";
 import { createBetViews } from "./bets-ui.js";
 import { betStore, countPending } from "./bets.js";
+import { createKujiViews } from "./kuji-ui.js";
 import {
   TOKEN_HELP_URL,
   fetchRemoteContent,
@@ -38,7 +39,8 @@ function parseRoute() {
   const raw = (location.hash || "#/").replace(/^#/, "") || "/";
   const parts = raw.split("/").filter(Boolean);
   if (!parts.length) return { name: "home" };
-  if (parts[0] === "game" && parts[1]) return { name: "game", id: parts[1] };
+  if (parts[0] === "game" && parts[1]) return { name: "game", id: parts[1] === "box" ? "kuji" : parts[1] };
+  if (parts[0] === "kuji" && parts[1] === "setup") return { name: "kujiSetup" };
   if (parts[0] === "pools" && parts[1]) return { name: "pool", id: parts[1] };
   if (parts[0] === "pools") return { name: "pools" };
   if (parts[0] === "history") return { name: "history" };
@@ -134,7 +136,7 @@ function confirmApplyRemote(payload) {
   const when = formatPublishedAtDisplay(payload.publishedAt);
   confirm({
     title: "用線上題庫覆蓋？",
-    body: `將用第 ${payload.version} 版（發布於 ${when}）覆蓋這台裝置的題庫與遊戲設定。本機的抽獎紀錄會保留，已開始的戳格子或大富翁棋盤會重排。`,
+    body: `將用第 ${payload.version} 版（發布於 ${when}）覆蓋這台裝置的題庫與遊戲設定。本機的抽獎紀錄會保留，一番賞的進度也會保留（主人換了新的一套就從頭開始），已開始的戳格子或大富翁棋盤會重排。`,
     ok: "更新題庫",
     onOk: () => {
       try {
@@ -274,6 +276,8 @@ const betViews = createBetViews({
   formatTaipei,
   poolStore: store,
 });
+
+const kujiViews = createKujiViews({ view, setChrome, go, toast, getRole });
 
 function logout() {
   loginState = { role: null, digits: "", error: "", busy: false };
@@ -811,6 +815,12 @@ function renderGame(id) {
     return;
   }
   currentGameId = id;
+  if (id === "kuji") {
+    skipGamePicker = false;
+    view.innerHTML = "";
+    kujiViews.renderKujiDraw();
+    return;
+  }
   setChrome({
     title: game.name,
     subtitle: game.typeLabel,
@@ -852,6 +862,7 @@ function render() {
   else if (route.name === "history") renderHistory();
   else if (route.name === "data") renderData();
   else if (route.name === "owner") renderOwner();
+  else if (route.name === "kujiSetup") kujiViews.renderKujiSetup();
   else if (route.name === "bets") betViews.renderBetList();
   else if (route.name === "betNew") betViews.renderBetNew({ rematchOf: route.rematchOf || null });
   else if (route.name === "bet") betViews.renderBetDetail(route.id);
@@ -871,6 +882,7 @@ backBtn.addEventListener("click", () => {
   if (route.name === "home") return;
   if (route.name === "pool") go("/pools", { replace: true });
   else if (["betNew", "bet", "betStats", "betManage"].includes(route.name)) go("/bets", { replace: true });
+  else if (route.name === "kujiSetup") go("/game/kuji", { replace: true });
   else go("/", { replace: true });
 });
 
@@ -935,6 +947,7 @@ function renderOwner() {
         ...form,
         pools: store.getPools(),
         gameSettings: store.get().gameSettings,
+        kuji: store.getKujiConfig(),
       });
       store.setContentMeta({ version: result.version, publishedAt: result.publishedAt });
       remoteInfo = result.payload;

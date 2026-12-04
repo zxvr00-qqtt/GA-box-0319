@@ -68,14 +68,17 @@ export function formatPublishedAtDisplay(iso) {
   return `${get("year")}/${get("month")}/${get("day")} ${get("hour")}:${get("minute")}`;
 }
 
-export function buildContentPayload({ version, publishedAt, pools, gameSettings }) {
-  return {
+export function buildContentPayload({ version, publishedAt, pools, gameSettings, kuji }) {
+  const payload = {
     app: "任務遊戲盒",
     version: Number(version) || 1,
     publishedAt: publishedAt || formatPublishedAt(),
     pools,
     gameSettings,
   };
+  // 一番賞 box config (tiers, 最後賞, box id). Draw state is never published.
+  if (kuji) payload.kuji = kuji;
+  return payload;
 }
 
 export function isNewerRemote(remote, local) {
@@ -176,6 +179,7 @@ export async function publishContent({
   token,
   pools,
   gameSettings,
+  kuji,
   now = new Date(),
   fetchImpl = fetch,
   apiBase = "https://api.github.com",
@@ -188,7 +192,7 @@ export async function publishContent({
   const current = await getRemoteFile({ owner, repo, branch, path, token, fetchImpl, apiBase });
   const nextVersion = (Number(current.payload?.version) > 0 ? Number(current.payload.version) : 0) + 1;
   const publishedAt = formatPublishedAt(now);
-  const payload = buildContentPayload({ version: nextVersion, publishedAt, pools, gameSettings });
+  const payload = buildContentPayload({ version: nextVersion, publishedAt, pools, gameSettings, kuji });
   const json = `${JSON.stringify(payload, null, 2)}\n`;
   const message = `發布題庫 ${formatPublishedAtDisplay(publishedAt)}`;
 

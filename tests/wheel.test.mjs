@@ -3,6 +3,8 @@ import {
   wheelItemSignature,
   syncWheelState,
   remainingWheelItems,
+  orderedWheelItems,
+  shuffleWheelOrder,
   markWheelRemoved,
   canConfigureGame,
   WHEEL_MODE_LABELS,
@@ -40,6 +42,7 @@ assert(sig === "remove|p|a,b,c", "signature includes mode, pools, and item ids: 
 
 let state = syncWheelState(settings, items, null);
 assert(state.signature === sig && state.removedIds.length === 0, "fresh state is empty");
+assert(state.orderIds.join() === "a,b,c", "fresh state keeps original slice order");
 state = markWheelRemoved(state, "b", settings, items);
 assert(remainingWheelItems(items, state).map((i) => i.id).join() === "a,c", "removed item leaves the wheel");
 state = markWheelRemoved(state, "b", settings, items);
@@ -127,6 +130,40 @@ assert(wheelSettingsChanged({ mode: "stay", poolIds: ["a"] }, { mode: "remove", 
 assert(wheelSettingsChanged({ mode: "remove", poolIds: ["a"] }, { mode: "remove", poolIds: ["a", "b"] }), "pool change is detected");
 
 assert(canConfigureGame("D") && !canConfigureGame("mitive"), "mode switch and reset stay D-only");
+
+const base = syncWheelState(settings, items, null);
+const afterRemoveB = markWheelRemoved(base, "b", settings, items);
+assert(afterRemoveB.orderIds.join() === "a,c", "removing an item also drops it from the slice order");
+assert(orderedWheelItems(items, afterRemoveB).map((i) => i.id).join() === "a,c", "ordered remaining follows orderIds");
+
+const arranged = { ...afterRemoveB, orderIds: ["c", "a"] };
+assert(orderedWheelItems(items, arranged).map((i) => i.id).join() === "c,a", "custom order is applied to remaining slices");
+assert(arranged.removedIds.join() === "b", "ordering does not restore removed items");
+
+const shuffled = shuffleWheelOrder(arranged, items, () => 0.99);
+assert(shuffled.removedIds.join() === "b", "洗牌 does not refill or remove items");
+assert(shuffled.orderIds.sort().join() === "a,c", "洗牌 only reorders remaining ids");
+assert(!shuffled.orderIds.includes("b"), "洗牌 leaves removed items off the wheel");
+assert(orderedWheelItems(items, shuffled).map((i) => i.id).sort().join() === "a,c", "remaining set is unchanged after 洗牌");
+
+// Deterministic Fisher-Yates with random() always 0.99 swaps from the end, so [c,a] becomes [a,c]
+assert(shuffleWheelOrder(arranged, items, () => 0).orderIds.join() === "a,c", "洗牌 can change slice positions");
+
+const onlyOne = markWheelRemoved(afterRemoveB, "a", settings, items);
+const noShuffle = shuffleWheelOrder(onlyOne, items, () => 0.99);
+assert(noShuffle.changed === false && noShuffle.orderIds.join() === "c", "洗牌 is a no-op with fewer than two remaining slices");
+
+const staySettings = { poolIds: ["p"], mode: "stay" };
+const stayState = syncWheelState(staySettings, items, { signature: wheelItemSignature(staySettings, items), removedIds: ["a"], orderIds: ["c", "b", "a"] });
+assert(stayState.removedIds.length === 0 && stayState.orderIds.join() === "c,b,a", "一般 mode ignores leftover removed ids but keeps a valid order");
+
+store.setWheelState({ signature: sig, removedIds: ["b"], orderIds: ["c", "a"] });
+const persisted = store.getWheelState();
+assert(persisted.orderIds.join() === "c,a" && persisted.removedIds.join() === "b", "slice order persists with removed ids");
+assert(!JSON.stringify(payload).includes("orderIds"), "slice order is not published");
+
+const legacy = syncWheelState(settings, items, { signature: sig, removedIds: ["b"] });
+assert(legacy.orderIds.join() === "a,c", "legacy state without orderIds is filled from remaining items");
 
 
 store.clearWheelState();

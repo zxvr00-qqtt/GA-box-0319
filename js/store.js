@@ -243,7 +243,10 @@ export function sanitizeWheelState(raw) {
   const removedIds = Array.isArray(raw.removedIds)
     ? [...new Set(raw.removedIds.map((id) => String(id)).filter(Boolean))]
     : [];
-  return { signature, removedIds };
+  const orderIds = Array.isArray(raw.orderIds)
+    ? [...new Set(raw.orderIds.map((id) => String(id)).filter(Boolean))]
+    : [];
+  return { signature, removedIds, orderIds };
 }
 
 function clampInt(value, min, max, fallback) {

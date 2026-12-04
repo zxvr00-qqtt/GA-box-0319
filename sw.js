@@ -1,4 +1,4 @@
-const CACHE = "task-game-box-v17";
+const CACHE = "task-game-box-v18";
 const ASSETS = [
   "./",
   "./index.html",

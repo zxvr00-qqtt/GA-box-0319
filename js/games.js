@@ -384,14 +384,21 @@ export function wheelItemSignature(settings, items) {
 
 export function syncWheelState(settings, items, state) {
   const signature = wheelItemSignature(settings, items);
+  const list = items || [];
+  const allIds = list.map((item) => item.id);
   if (!state || state.signature !== signature) {
-    return { signature, removedIds: [] };
+    return { signature, removedIds: [], orderIds: [...allIds] };
   }
-  const valid = new Set((items || []).map((item) => item.id));
-  return {
-    signature,
-    removedIds: (state.removedIds || []).filter((id) => valid.has(id)),
-  };
+  const valid = new Set(allIds);
+  const stay = sanitizeWheelMode(settings?.mode) === "stay";
+  const removedIds = stay ? [] : (state.removedIds || []).filter((id) => valid.has(id));
+  const remaining = allIds.filter((id) => !removedIds.includes(id));
+  const remainingSet = new Set(remaining);
+  const orderIds = (state.orderIds || []).filter((id) => remainingSet.has(id));
+  for (const id of remaining) {
+    if (!orderIds.includes(id)) orderIds.push(id);
+  }
+  return { signature, removedIds, orderIds };
 }
 
 export function wheelSettingsChanged(prev, next) {
@@ -406,12 +413,59 @@ export function remainingWheelItems(items, state) {
   return (items || []).filter((item) => !removed.has(item.id));
 }
 
+export function orderedWheelItems(items, state) {
+  const remaining = remainingWheelItems(items, state);
+  const index = new Map((state?.orderIds || []).map((id, i) => [id, i]));
+  return remaining
+    .map((item, orig) => ({ item, orig, pos: index.has(item.id) ? index.get(item.id) : Number.MAX_SAFE_INTEGER }))
+    .sort((a, b) => (a.pos - b.pos) || (a.orig - b.orig))
+    .map((row) => row.item);
+}
+
+export function shuffleWheelOrder(state, items, random = Math.random) {
+  const remaining = orderedWheelItems(items, state);
+  const orderIds = remaining.map((item) => item.id);
+  if (orderIds.length < 2) {
+    return { signature: state?.signature || "", removedIds: [...(state?.removedIds || [])], orderIds, changed: false };
+  }
+  const shuffledIds = shuffle(orderIds, random);
+  return {
+    signature: state?.signature || "",
+    removedIds: [...(state?.removedIds || [])],
+    orderIds: shuffledIds,
+    changed: shuffledIds.join(",") !== orderIds.join(","),
+  };
+}
+
 export function markWheelRemoved(state, itemId, settings, items) {
   const current = syncWheelState(settings, items, state);
   if (itemId && !current.removedIds.includes(itemId)) {
     current.removedIds = [...current.removedIds, itemId];
   }
+  current.orderIds = (current.orderIds || []).filter((id) => id !== itemId);
   return current;
+}
+
+export function prizeResultHtml(text) {
+  const lastText = text || "";
+  return `
+    <article class="poke-result${lastText ? "" : " is-empty"}">
+      <span class="label">開獎</span>
+      <span class="text">${lastText ? escapeHtml(lastText) : ""}</span>
+    </article>
+    <div class="poke-actions">
+      <button type="button" class="btn poke-copy" data-act="copy" ${lastText ? "" : "disabled"}>COPY</button>
+      <button type="button" class="btn poke-shuffle" data-act="shuffle">洗牌</button>
+    </div>`;
+}
+
+function bindPrizeCopy(root, ui) {
+  root.querySelector("[data-act=copy]")?.addEventListener("click", () => {
+    const text = (root.querySelector(".poke-result .text")?.textContent || "").trim();
+    if (!text) return;
+    if (ui.copyText) ui.copyText(text, "已複製");
+    else ui.copyResult?.({ text });
+  });
 }
 
 function mountWheel(root, ui, game) {
@@ -441,8 +495,8 @@ function mountWheel(root, ui, game) {
       emptyHint(root, "這個轉盤還沒有題目。請在設定裡勾選題庫，或先到「題庫管理」加入項目。", ui);
       return;
     }
-    const state = mode === "remove" ? loadState() : { signature: wheelItemSignature(settings, items), removedIds: [] };
-    const remaining = mode === "remove" ? remainingWheelItems(items, state) : items;
+    const state = loadState();
+    const remaining = orderedWheelItems(items, state);
     const finished = mode === "remove" && remaining.length === 0;
     const modeBar = canSetup()
       ? `<div class="seg wheel-mode-seg" data-seg="wheelMode">
@@ -478,10 +532,10 @@ function mountWheel(root, ui, game) {
       ${modeBar}
       ${hint}
       ${wheel}
-      <div data-result></div>
+      ${prizeResultHtml(lastEntry?.text || "")}
       ${actionsHtml(`${spinBtn}${resetBtn}`, ui)}`;
 
-    if (lastEntry) paintResult(root.querySelector("[data-result]"), lastEntry, ui);
+    bindPrizeCopy(root, ui);
     bindChangePools(root, ui);
 
     const canvas = root.querySelector("canvas");
@@ -515,7 +569,7 @@ function mountWheel(root, ui, game) {
       if (!canSetup() || busy) return;
       ui.confirm({
         title: "重置轉盤？",
-        body: "會把已拿掉的項目全部放回轉盤，從頭再轉。",
+        body: "會把已拿掉的項目全部放回轉盤，從頭再轉。這不是洗牌。",
         ok: "重置",
         danger: true,
         onOk: () => {
@@ -526,6 +580,20 @@ function mountWheel(root, ui, game) {
           paint();
         },
       });
+    });
+
+    root.querySelector("[data-act=shuffle]")?.addEventListener("click", () => {
+      if (busy) return;
+      if (remaining.length < 2) {
+        ui.toast?.("剩下不到兩項，不用洗牌");
+        return;
+      }
+      const next = shuffleWheelOrder(state, items);
+      store.setWheelState(next);
+      angle = 0;
+      haptic(10);
+      ui.toast?.("已把剩下的項目重新排在轉盤上");
+      paint();
     });
 
     const btn = root.querySelector("[data-act=spin]");
@@ -559,7 +627,12 @@ function mountWheel(root, ui, game) {
           paint();
           return;
         }
-        paintResult(root.querySelector("[data-result]"), lastEntry, ui);
+        const article = root.querySelector(".poke-result");
+        const textEl = root.querySelector(".poke-result .text");
+        const copyBtn = root.querySelector("[data-act=copy]");
+        if (article) article.classList.remove("is-empty");
+        if (textEl) textEl.textContent = lastEntry.text;
+        if (copyBtn) copyBtn.disabled = false;
         btn.disabled = false;
         btn.textContent = "再轉一次";
         busy = false;
@@ -808,14 +881,7 @@ function mountGrid(root, ui, game) {
     root.innerHTML = `
       ${sizeBar}
       <div class="poke-grid" style="grid-template-columns:repeat(${size},minmax(0,1fr))" data-size="${size}"></div>
-      <article class="poke-result${lastText ? "" : " is-empty"}">
-        <span class="label">開獎</span>
-        <span class="text">${lastText ? escapeHtml(lastText) : ""}</span>
-      </article>
-      <div class="poke-actions">
-        <button type="button" class="btn poke-copy" data-act="copy" ${lastText ? "" : "disabled"}>COPY</button>
-        <button type="button" class="btn poke-shuffle" data-act="shuffle">洗牌</button>
-      </div>
+      ${prizeResultHtml(lastText)}
       ${resetBtn}`;
 
     const grid = root.querySelector(".poke-grid");
@@ -861,11 +927,7 @@ function mountGrid(root, ui, game) {
       });
     });
 
-    root.querySelector("[data-act=copy]")?.addEventListener("click", () => {
-      if (!lastText) return;
-      if (ui.copyText) ui.copyText(lastText, "已複製");
-      else ui.copyResult?.({ text: lastText });
-    });
+    bindPrizeCopy(root, ui);
 
     root.querySelector("[data-act=shuffle]")?.addEventListener("click", () => {
       const closed = state.cells.filter((cell) => !cell.opened).length;

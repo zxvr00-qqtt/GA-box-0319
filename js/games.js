@@ -129,10 +129,20 @@ function delay(ms) {
   return fast ? Math.min(Number(ms) || 0, 60) : ms;
 }
 
-function actionsHtml(inner) {
-  return `<div class="game-actions">${inner}
-    <button type="button" class="btn btn-block" data-act="change-pools">換題庫</button>
-  </div>`;
+export function canConfigureGame(role) {
+  return role === "D";
+}
+
+export function shouldShowPoolPicker(role, options = {}) {
+  if (options.resumePlay) return false;
+  return canConfigureGame(role);
+}
+
+function actionsHtml(inner, ui) {
+  const change = canConfigureGame(ui?.getRole?.())
+    ? `<button type="button" class="btn btn-block" data-act="change-pools">換題庫</button>`
+    : "";
+  return `<div class="game-actions">${inner}${change}</div>`;
 }
 
 function bindChangePools(root, ui) {
@@ -140,8 +150,12 @@ function bindChangePools(root, ui) {
 }
 
 function emptyHint(root, message, ui) {
+  if (!canConfigureGame(ui?.getRole?.())) {
+    root.innerHTML = `<div class="empty">目前沒有可抽的題目。請等 D 選好題庫並到「主人模式」發布後，再按「更新題庫」。</div>`;
+    return;
+  }
   root.innerHTML = `<div class="empty">${escapeHtml(message)}</div>
-    ${actionsHtml(`<button type="button" class="btn btn-primary btn-block" data-act="settings">前往設定題庫</button>`)}`;
+    ${actionsHtml(`<button type="button" class="btn btn-primary btn-block" data-act="settings">前往設定題庫</button>`, ui)}`;
   root.querySelector("[data-act=settings]")?.addEventListener("click", () => ui.openSettings());
   bindChangePools(root, ui);
 }
@@ -219,8 +233,8 @@ export function mountGame(gameId, root, ui, options = {}) {
     mounts[gameId](screen, { ...ui, changePools: showPicker }, game);
   };
 
-  if (options.resumePlay) showPlay();
-  else showPicker();
+  if (shouldShowPoolPicker(ui?.getRole?.(), options)) showPicker();
+  else showPlay();
 }
 
 function countItems(poolIds) {
@@ -304,6 +318,7 @@ function mountPoolPicker(root, game, ui, onStart) {
   root.innerHTML = `
     <h2 class="picker-title">選擇題庫</h2>
     <p class="hint">${hint}</p>
+    <p class="faint">選好後要讓 mitive 用這組題庫，請到「主人模式」發布，對方再按「更新題庫」。</p>
     ${body}
     <p class="faint" data-summary></p>
     <div class="stack" style="margin-top:16px">
@@ -363,7 +378,7 @@ function mountWheel(root, ui, game) {
         <div class="wheel-hub" aria-hidden="true"></div>
       </div>
       <div data-result></div>
-      ${actionsHtml('<button type="button" class="btn btn-primary btn-block" data-act="spin">旋轉轉盤</button>')}`;
+      ${actionsHtml('<button type="button" class="btn btn-primary btn-block" data-act="spin">旋轉轉盤</button>', ui)}`;
     const canvas = root.querySelector("canvas");
     const resultEl = root.querySelector("[data-result]");
     const btn = root.querySelector("[data-act=spin]");
@@ -505,7 +520,7 @@ function mountCards(root, ui, game) {
               deck.length ? "再抽一張" : "重新洗牌並抽"
             }</button>`
           : `<button type="button" class="btn btn-primary btn-block" data-act="flip">翻開這張卡</button>`
-      )}`;
+      , ui)}`;
     const card = root.querySelector(".draw-card");
     const flip = () => {
       if (flipped || !current) return;
@@ -584,7 +599,7 @@ function mountGrid(root, ui, game) {
       <p class="hint">已揭開 ${opened} / ${state.cells.length} 格。點尚未開啟的格子揭曉任務。</p>
       <div class="poke-grid" style="grid-template-columns:repeat(${state.cols},1fr)"></div>
       <div data-result></div>
-      ${actionsHtml('<button type="button" class="btn btn-block" data-act="reset">重新洗牌格子</button>')}`;
+      ${actionsHtml('<button type="button" class="btn btn-block" data-act="reset">重新洗牌格子</button>', ui)}`;
     const grid = root.querySelector(".poke-grid");
     state.cells.forEach((cell, index) => {
       const btn = document.createElement("button");
@@ -772,7 +787,9 @@ function mountDice(root, ui, game) {
     }
     root.innerHTML = `
       ${modeSwitchHtml(mode)}
-      <div class="field dice-count-field">
+      ${
+        canConfigureGame(roleOf())
+          ? `<div class="field dice-count-field">
         <div class="field-label">骰子數量</div>
         <div class="seg dice-count-seg" data-seg="diceCount">
           ${[1, 2, 3, 4, 5, 6]
@@ -780,10 +797,12 @@ function mountDice(root, ui, game) {
             .join("")}
         </div>
       </div>
-      <p class="hint">一次擲出 ${count} 顆，每顆從題庫抽出一個項目${count > 1 && items.length >= count ? "，盡量不重複" : ""}。</p>
+      <p class="hint">一次擲出 ${count} 顆，每顆從題庫抽出一個項目${count > 1 && items.length >= count ? "，盡量不重複" : ""}。</p>`
+          : `<p class="hint">這次擲 ${count} 顆，每顆從題庫抽出一個項目${count > 1 && items.length >= count ? "，盡量不重複" : ""}。骰子數量由 D 設定。</p>`
+      }
       <div class="dice-row" data-count="${count}">${Array.from({ length: count }, (_, i) => dieMarkup(i)).join("")}</div>
       <div data-result></div>
-      ${actionsHtml(`<button type="button" class="btn btn-primary btn-block" data-act="roll">${lastEntry ? "再擲一次" : "擲骰"}</button>`)}`;
+      ${actionsHtml(`<button type="button" class="btn btn-primary btn-block" data-act="roll">${lastEntry ? "再擲一次" : "擲骰"}</button>`, ui)}`;
     const dice = [...root.querySelectorAll(".die")];
     dice.forEach((die, i) => {
       const shown = lastRolls[i] || ((i % 6) + 1);
@@ -792,18 +811,20 @@ function mountDice(root, ui, game) {
     if (lastEntry) paintResult(root.querySelector("[data-result]"), lastEntry, ui);
     bindChangePools(root, ui);
     bindMode(false);
-    root.querySelectorAll("[data-seg=diceCount] button").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        if (rolling) return;
-        const next = clampDiceCount(btn.dataset.v);
-        if (next === count) return;
-        store.setGameSettings(game.id, { diceCount: next });
-        lastEntry = null;
-        lastRolls = [];
-        haptic(8);
-        paint();
+    if (canConfigureGame(roleOf())) {
+      root.querySelectorAll("[data-seg=diceCount] button").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          if (rolling) return;
+          const next = clampDiceCount(btn.dataset.v);
+          if (next === count) return;
+          store.setGameSettings(game.id, { diceCount: next });
+          lastEntry = null;
+          lastRolls = [];
+          haptic(8);
+          paint();
+        });
       });
-    });
+    }
     const rollBtn = root.querySelector("[data-act=roll]");
     rollBtn.addEventListener("click", () => {
       if (rolling) return;
@@ -899,7 +920,7 @@ function mountDice(root, ui, game) {
         ${side("mitive", mRolls, mLabel, turn === "mitive", winner === "mitive")}
       </div>
       <div data-result>${outcomeHtml}</div>
-      ${actionsHtml(actions)}`;
+      ${actionsHtml(actions, ui)}`;
 
     const applyShown = (who, rolls) => {
       root.querySelectorAll(`.dice-row[data-who="${who}"] .die`).forEach((die, i) => {
@@ -1017,7 +1038,7 @@ function mountSlots(root, ui, game) {
     root.innerHTML = `
       <div class="slot-machine"></div>
       <div data-result>${locked ? resultBlock(locked) : ""}</div>
-      ${actionsHtml('<button type="button" class="btn btn-primary btn-block" data-act="spin">拉桿開始</button>')}`;
+      ${actionsHtml('<button type="button" class="btn btn-primary btn-block" data-act="spin">拉桿開始</button>', ui)}`;
     const machine = root.querySelector(".slot-machine");
     const strips = [];
     reelsMeta.forEach((reel, i) => {
@@ -1136,7 +1157,7 @@ function mountBoard(root, ui, game) {
       </div>
       <div data-result>${resultText ? resultBlock(resultText) : ""}</div>
       ${actionsHtml(`<button type="button" class="btn btn-primary btn-block" data-act="roll" ${rolling ? "disabled" : ""}>擲骰前進</button>
-        <button type="button" class="btn btn-block" data-act="reset">重新佈局棋盤</button>`)}`;
+        <button type="button" class="btn btn-block" data-act="reset">重新佈局棋盤</button>`, ui)}`;
     const board = root.querySelector(".board");
     BOARD_PATH.forEach(([row, col], i) => {
       const el = document.createElement("div");

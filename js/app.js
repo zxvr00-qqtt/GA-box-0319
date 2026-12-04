@@ -22,6 +22,7 @@ import {
   readSettingsForm,
   haptic,
   escapeHtml,
+  canConfigureGame,
 } from "./games.js";
 
 const view = document.getElementById("view");
@@ -224,6 +225,7 @@ function confirm({ title, body, ok = "確定", danger = false, onOk, hideCancel 
 }
 
 function openSettings(gameId) {
+  if (!isOwnerRole()) return;
   modalRoot.innerHTML = `
     <div class="backdrop" data-close></div>
     <div class="sheet" role="dialog" aria-modal="true">
@@ -820,12 +822,13 @@ function renderGame(id) {
     kujiViews.renderKujiDraw();
     return;
   }
+  const canSetup = canConfigureGame(getRole());
   setChrome({
     title: game.name,
     subtitle: game.typeLabel,
     back: true,
-    extraLabel: "遊戲設定",
-    onExtra: () => openSettings(id),
+    extraLabel: canSetup ? "遊戲設定" : undefined,
+    onExtra: canSetup ? () => openSettings(id) : undefined,
   });
   view.innerHTML = "";
   const resumePlay = skipGamePicker;

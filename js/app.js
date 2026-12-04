@@ -23,6 +23,7 @@ import {
   haptic,
   escapeHtml,
   canConfigureGame,
+  wheelSettingsChanged,
 } from "./games.js";
 
 const view = document.getElementById("view");
@@ -242,9 +243,13 @@ function openSettings(gameId) {
   modalRoot.querySelectorAll("[data-close]").forEach((el) => el.addEventListener("click", closeModal));
   modalRoot.querySelector("[data-save]").addEventListener("click", () => {
     const patch = readSettingsForm(gameId, sheet);
+    const prevWheel = gameId === "wheel" ? store.getGameSettings(gameId) : null;
     store.setGameSettings(gameId, patch);
     if (gameId === "grid") store.setGridState(null);
     if (gameId === "board") store.setBoardState(null);
+    if (gameId === "wheel" && wheelSettingsChanged(prevWheel, store.getGameSettings(gameId))) {
+      store.clearWheelState();
+    }
     closeModal();
     haptic(10);
     toast("設定已儲存");
@@ -825,7 +830,7 @@ function renderGame(id) {
   const canSetup = canConfigureGame(getRole());
   setChrome({
     title: game.name,
-    subtitle: id === "grid" ? undefined : game.typeLabel,
+    subtitle: id === "grid" || id === "wheel" ? undefined : game.typeLabel,
     back: true,
     extraLabel: canSetup ? "遊戲設定" : undefined,
     onExtra: canSetup ? () => openSettings(id) : undefined,

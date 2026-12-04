@@ -3,6 +3,8 @@ import { defaultKujiConfig, sanitizeKujiConfig } from "./kuji.js";
 const STORAGE_KEY = "task-game-box-v1";
 const CONTENT_META_KEY = "task-game-box-content-meta-v1";
 const OWNER_KEY = "task-game-box-owner-v1";
+const WHEEL_STATE_KEY = "task-game-box-wheel-state-v1";
+
 
 export const GAME_IDS = ["wheel", "cards", "grid", "dice", "slots", "board"];
 
@@ -94,7 +96,7 @@ export function buildDefaultData() {
     version: 1,
     pools,
     gameSettings: {
-      wheel: { poolIds: ["adventure", "task"] },
+      wheel: { poolIds: ["adventure", "task"], mode: "stay" },
       cards: { poolIds: ["adventure", "task"] },
       grid: { poolIds: ["adventure", "truth", "task"], size: 4, rows: 4, cols: 4 },
       dice: { poolIds: ["exercise"], diceCount: 1, mode: "index" },
@@ -213,6 +215,9 @@ function sanitizeGameSettings(raw) {
       merged.diceCount = clampInt(incoming.diceCount, 1, 6, fallback.diceCount || 1);
       merged.mode = incoming.mode === "multiplier" ? "multiplier" : "index";
     }
+    if (id === "wheel") {
+      merged.mode = incoming.mode === "remove" ? "remove" : "stay";
+    }
     if (id === "board") {
       merged.squareCount = 20;
     }
@@ -227,7 +232,22 @@ function sanitizeIdList(value, fallback) {
   return ids;
 }
 
+export function sanitizeWheelMode(value) {
+  return value === "remove" ? "remove" : "stay";
+}
+
+export function sanitizeWheelState(raw) {
+  if (!isPlainObject(raw)) return null;
+  const signature = String(raw.signature || "").trim();
+  if (!signature) return null;
+  const removedIds = Array.isArray(raw.removedIds)
+    ? [...new Set(raw.removedIds.map((id) => String(id)).filter(Boolean))]
+    : [];
+  return { signature, removedIds };
+}
+
 function clampInt(value, min, max, fallback) {
+
   const n = Number.parseInt(value, 10);
   if (!Number.isFinite(n)) return fallback;
   return Math.min(max, Math.max(min, n));
@@ -622,6 +642,29 @@ export const store = {
   setBoardState(state) {
     data.boardState = state;
     persist(data);
+  },
+
+  getWheelState() {
+    try {
+      const raw = getStorage().getItem(WHEEL_STATE_KEY);
+      return raw ? sanitizeWheelState(JSON.parse(raw)) : null;
+    } catch {
+      return null;
+    }
+  },
+
+  setWheelState(state) {
+    const clean = sanitizeWheelState(state);
+    if (!clean) {
+      getStorage().removeItem(WHEEL_STATE_KEY);
+      return null;
+    }
+    getStorage().setItem(WHEEL_STATE_KEY, JSON.stringify(clean));
+    return clean;
+  },
+
+  clearWheelState() {
+    getStorage().removeItem(WHEEL_STATE_KEY);
   },
 
   exportJSON() {

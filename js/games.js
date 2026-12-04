@@ -10,6 +10,7 @@ import {
   poolNamesFromSettings,
   clampGridSize,
   gridSizeFromSettings,
+  sanitizeWheelMode,
 } from "./store.js";
 import {
   duelStore,
@@ -343,9 +344,13 @@ function mountPoolPicker(root, game, ui, onStart) {
   startBtn.addEventListener("click", () => {
     const selection = readPickerSelection(root, game.id);
     if (!pickerIsValid(game.id, selection)) return;
+    const prevWheel = game.id === "wheel" ? store.getGameSettings(game.id) : null;
     store.setGameSettings(game.id, selection);
     if (game.id === "grid") store.setGridState(null);
     if (game.id === "board") store.setBoardState(null);
+    if (game.id === "wheel" && wheelSettingsChanged(prevWheel, store.getGameSettings(game.id))) {
+      store.clearWheelState();
+    }
     haptic(10);
     onStart();
   });
@@ -366,38 +371,173 @@ const WHEEL_COLORS = [
   "#f472b6",
 ];
 
+export const WHEEL_MODE_LABELS = Object.freeze({
+  stay: "一般",
+  remove: "轉完拿掉",
+});
+
+export function wheelItemSignature(settings, items) {
+  const mode = sanitizeWheelMode(settings?.mode);
+  const ids = (items || []).map((item) => item.id).join(",");
+  return `${mode}|${(settings?.poolIds || []).join(",")}|${ids}`;
+}
+
+export function syncWheelState(settings, items, state) {
+  const signature = wheelItemSignature(settings, items);
+  if (!state || state.signature !== signature) {
+    return { signature, removedIds: [] };
+  }
+  const valid = new Set((items || []).map((item) => item.id));
+  return {
+    signature,
+    removedIds: (state.removedIds || []).filter((id) => valid.has(id)),
+  };
+}
+
+export function wheelSettingsChanged(prev, next) {
+  const a = prev || {};
+  const b = next || {};
+  if (sanitizeWheelMode(a.mode) !== sanitizeWheelMode(b.mode)) return true;
+  return (a.poolIds || []).join(",") !== (b.poolIds || []).join(",");
+}
+
+export function remainingWheelItems(items, state) {
+  const removed = new Set(state?.removedIds || []);
+  return (items || []).filter((item) => !removed.has(item.id));
+}
+
+export function markWheelRemoved(state, itemId, settings, items) {
+  const current = syncWheelState(settings, items, state);
+  if (itemId && !current.removedIds.includes(itemId)) {
+    current.removedIds = [...current.removedIds, itemId];
+  }
+  return current;
+}
+
 function mountWheel(root, ui, game) {
-  const render = () => {
-    const items = itemsForGame(game.id);
+  const roleOf = () => ui.getRole?.() || null;
+  const canSetup = () => canConfigureGame(roleOf());
+  let lastEntry = null;
+  let angle = 0;
+  let busy = false;
+
+  const settingsOf = () => store.getGameSettings(game.id);
+  const allItems = () => itemsForGame(game.id);
+  const modeOf = () => sanitizeWheelMode(settingsOf().mode);
+
+  const loadState = () => {
+    const settings = settingsOf();
+    const items = allItems();
+    const next = syncWheelState(settings, items, store.getWheelState());
+    store.setWheelState(next);
+    return next;
+  };
+
+  const paint = (opts = {}) => {
+    const settings = settingsOf();
+    const items = allItems();
+    const mode = modeOf();
     if (!items.length) {
       emptyHint(root, "這個轉盤還沒有題目。請在設定裡勾選題庫，或先到「題庫管理」加入項目。", ui);
       return;
     }
-    root.innerHTML = `
-      <div class="wheel-wrap">
+    const state = mode === "remove" ? loadState() : { signature: wheelItemSignature(settings, items), removedIds: [] };
+    const remaining = mode === "remove" ? remainingWheelItems(items, state) : items;
+    const finished = mode === "remove" && remaining.length === 0;
+    const modeBar = canSetup()
+      ? `<div class="seg wheel-mode-seg" data-seg="wheelMode">
+          <button type="button" data-v="stay" class="${mode === "stay" ? "on" : ""}">一般</button>
+          <button type="button" data-v="remove" class="${mode === "remove" ? "on" : ""}">轉完拿掉</button>
+        </div>`
+      : `<p class="faint wheel-mode-label">目前模式：${WHEEL_MODE_LABELS[mode]}</p>`;
+    const hint =
+      mode === "remove"
+        ? finished
+          ? `<p class="hint">轉盤上的項目都轉過了。</p>`
+          : `<p class="hint">還剩 ${remaining.length} / ${items.length} 項，轉到的項目會從轉盤上拿掉。</p>`
+        : "";
+    const wheel =
+      finished
+        ? `<div class="empty">已經轉完這一輪。${canSetup() ? "" : "請等 D 重置轉盤。"}</div>`
+        : `<div class="wheel-wrap">
         <div class="wheel-pointer" aria-hidden="true"></div>
         <canvas class="wheel-canvas" width="640" height="640" aria-label="轉盤"></canvas>
         <div class="wheel-hub" aria-hidden="true"></div>
-      </div>
-      <div data-result></div>
-      ${actionsHtml('<button type="button" class="btn btn-primary btn-block" data-act="spin">旋轉轉盤</button>', ui)}`;
-    const canvas = root.querySelector("canvas");
-    const resultEl = root.querySelector("[data-result]");
-    const btn = root.querySelector("[data-act=spin]");
-    bindChangePools(root, ui);
-    drawWheel(canvas, items, 0);
-    let angle = 0;
-    let busy = false;
+      </div>`;
+    const spinLabel = lastEntry ? "再轉一次" : "旋轉轉盤";
+    const spinBtn =
+      finished || !remaining.length
+        ? ""
+        : `<button type="button" class="btn btn-primary btn-block" data-act="spin">${spinLabel}</button>`;
+    const resetBtn =
+      canSetup() && mode === "remove"
+        ? `<button type="button" class="btn btn-ghost btn-block" data-act="reset">重置</button>`
+        : "";
 
-    btn.addEventListener("click", () => {
-      if (busy) return;
-      const picked = weightedPick(items);
+    root.innerHTML = `
+      ${modeBar}
+      ${hint}
+      ${wheel}
+      <div data-result></div>
+      ${actionsHtml(`${spinBtn}${resetBtn}`, ui)}`;
+
+    if (lastEntry) paintResult(root.querySelector("[data-result]"), lastEntry, ui);
+    bindChangePools(root, ui);
+
+    const canvas = root.querySelector("canvas");
+    if (canvas && remaining.length) drawWheel(canvas, remaining, 0);
+
+    root.querySelectorAll("[data-seg=wheelMode] button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (!canSetup() || busy) return;
+        const next = sanitizeWheelMode(btn.dataset.v);
+        if (next === mode) return;
+        const apply = () => {
+          store.setGameSettings(game.id, { mode: next });
+          store.clearWheelState();
+          lastEntry = null;
+          angle = 0;
+          haptic(8);
+          paint();
+        };
+        if (mode === "remove" && state.removedIds.length) {
+          ui.confirm({
+            title: next === "stay" ? "改回一般模式？" : "重設轉盤模式？",
+            body: "已拿掉的項目會全部放回轉盤。",
+            ok: "切換",
+            onOk: apply,
+          });
+        } else apply();
+      });
+    });
+
+    root.querySelector("[data-act=reset]")?.addEventListener("click", () => {
+      if (!canSetup() || busy) return;
+      ui.confirm({
+        title: "重置轉盤？",
+        body: "會把已拿掉的項目全部放回轉盤，從頭再轉。",
+        ok: "重置",
+        danger: true,
+        onOk: () => {
+          store.clearWheelState();
+          lastEntry = null;
+          angle = 0;
+          haptic(12);
+          paint();
+        },
+      });
+    });
+
+    const btn = root.querySelector("[data-act=spin]");
+    btn?.addEventListener("click", () => {
+      if (busy || !remaining.length) return;
+      const picked = weightedPick(remaining);
       if (!picked) return;
       busy = true;
       btn.disabled = true;
       haptic(15);
-      const index = items.indexOf(picked);
-      const segs = segmentAngles(items);
+      const index = remaining.indexOf(picked);
+      const segs = segmentAngles(remaining);
       const mid = segs[index].mid;
       const current = ((angle % 360) + 360) % 360;
       const wanted = ((-90 - mid) % 360 + 360) % 360;
@@ -405,19 +545,29 @@ function mountWheel(root, ui, game) {
       if (delta < 0) delta += 360;
       angle += 360 * 6 + delta + (Math.random() * 6 - 3);
       const spinMs = delay(4300);
-      canvas.style.transition = `transform ${spinMs / 1000}s cubic-bezier(0.12, 0.7, 0.08, 1)`;
-      canvas.style.transform = `rotate(${angle}deg)`;
+      if (canvas) {
+        canvas.style.transition = `transform ${spinMs / 1000}s cubic-bezier(0.12, 0.7, 0.08, 1)`;
+        canvas.style.transform = `rotate(${angle}deg)`;
+      }
       window.setTimeout(() => {
         haptic([18, 40, 28]);
-        const entry = record(ui, game, picked.text);
-        paintResult(resultEl, entry, ui);
+        lastEntry = record(ui, game, picked.text);
+        if (mode === "remove") {
+          store.setWheelState(markWheelRemoved(store.getWheelState(), picked.id, settings, items));
+          angle = 0;
+          busy = false;
+          paint();
+          return;
+        }
+        paintResult(root.querySelector("[data-result]"), lastEntry, ui);
         btn.disabled = false;
         btn.textContent = "再轉一次";
         busy = false;
       }, spinMs);
     });
   };
-  render();
+
+  paint();
 }
 
 function segmentAngles(items) {
@@ -1384,6 +1534,18 @@ export function settingsFormHtml(gameId) {
   }
 
   let extra = "";
+  if (gameId === "wheel") {
+    const mode = sanitizeWheelMode(settings.mode);
+    extra = `
+      <div class="field">
+        <div class="field-label">轉盤模式</div>
+        <div class="seg" data-seg="wheelMode">
+          <button type="button" data-v="stay" class="${mode === "stay" ? "on" : ""}">一般</button>
+          <button type="button" data-v="remove" class="${mode === "remove" ? "on" : ""}">轉完拿掉</button>
+        </div>
+      </div>
+      <p class="faint">「轉完拿掉」時，轉到的項目會從轉盤上消失。這個設定和遊戲畫面最上面的開關是同一項。要讓 mitive 用新的模式，請到「主人模式」發布。</p>`;
+  }
   if (gameId === "dice") {
     const diceCount = clampDiceCount(settings.diceCount);
     extra = `
@@ -1440,6 +1602,9 @@ export function readSettingsForm(gameId, sheet) {
   }
   const poolIds = [...sheet.querySelectorAll('input[name="poolIds"]:checked')].map((el) => el.value);
   const patch = { poolIds };
+  if (gameId === "wheel") {
+    patch.mode = sanitizeWheelMode(sheet.querySelector("[data-seg=wheelMode] button.on")?.dataset.v);
+  }
   if (gameId === "dice") {
     const count = sheet.querySelector("[data-seg=diceCount] button.on")?.dataset.v;
     patch.diceCount = clampDiceCount(count);

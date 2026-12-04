@@ -604,7 +604,16 @@ select:focus {
 }
 
 /* Wheel */
+.wheel-mode-seg {
+  margin: 0 0 10px;
+}
+
+.wheel-mode-label {
+  margin: 0 0 10px;
+}
+
 .wheel-wrap {
+
   position: relative;
   width: min(86vw, 340px);
   aspect-ratio: 1;

@@ -3,6 +3,8 @@ import { getRole, setRole, clearRole, verifyRolePin, isOwnerRole, canAccessRoute
 import { createBetViews } from "./bets-ui.js";
 import { betStore, countPending } from "./bets.js";
 import { createKujiViews } from "./kuji-ui.js";
+import { createWishViews, wishBannerHtml } from "./wishes-ui.js";
+import { wishStore } from "./wishes.js";
 import {
   TOKEN_HELP_URL,
   fetchRemoteContent,
@@ -41,6 +43,7 @@ function parseRoute() {
   if (!parts.length) return { name: "home" };
   if (parts[0] === "game" && parts[1]) return { name: "game", id: parts[1] === "box" ? "kuji" : parts[1] };
   if (parts[0] === "kuji" && parts[1] === "setup") return { name: "kujiSetup" };
+  if (parts[0] === "wishes") return { name: "wishes" };
   if (parts[0] === "pools" && parts[1]) return { name: "pool", id: parts[1] };
   if (parts[0] === "pools") return { name: "pools" };
   if (parts[0] === "history") return { name: "history" };
@@ -167,11 +170,11 @@ async function handleUpdateContent() {
   confirmApplyRemote(payload);
 }
 
-async function copyText(text) {
+async function copyText(text, okMessage = "已複製，可以貼到 Teams") {
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
-      toast("已複製，可以貼到 Teams");
+      toast(okMessage);
       return true;
     }
   } catch {
@@ -186,7 +189,7 @@ async function copyText(text) {
   area.select();
   try {
     document.execCommand("copy");
-    toast("已複製，可以貼到 Teams");
+    toast(okMessage);
     return true;
   } catch {
     toast("複製失敗，請手動選取文字");
@@ -278,6 +281,7 @@ const betViews = createBetViews({
 });
 
 const kujiViews = createKujiViews({ view, setChrome, go, toast, getRole });
+const wishViews = createWishViews({ view, setChrome, go, toast, confirm, getRole, copyText });
 
 function logout() {
   loginState = { role: null, digits: "", error: "", busy: false };
@@ -422,11 +426,7 @@ function renderHome() {
 
   const pendingBets = countPending(betStore.get().bets);
   view.innerHTML = `
-    <section class="home-hero">
-      <div class="home-kicker">Game Hub <span class="role-badge">${escapeHtml(role)}</span></div>
-      <h2>選一個遊戲，抽出今天的任務</h2>
-      <p>題庫可以自己改，遊戲之間也能混著用。</p>
-    </section>
+    ${wishBannerHtml(wishStore.get())}
     <section class="game-grid">
       ${GAMES.map(
         (game) => `<button type="button" class="game-card" data-game="${game.id}">
@@ -868,6 +868,7 @@ function render() {
   else if (route.name === "bet") betViews.renderBetDetail(route.id);
   else if (route.name === "betStats") betViews.renderBetStats();
   else if (route.name === "betManage") betViews.renderBetManage();
+  else if (route.name === "wishes") wishViews.renderWishes();
   else renderHome();
   window.scrollTo(0, 0);
 }

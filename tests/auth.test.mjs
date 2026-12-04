@@ -51,6 +51,8 @@ assert(canAccessRoute({ name: "betNew" }, "mitive") && canAccessRoute({ name: "b
 assert(!canAccessRoute({ name: "betManage" }, "mitive"), "mitive cannot manage templates/big punishment");
 assert(canAccessRoute({ name: "betManage" }, "D"), "D can manage bets");
 assert(!canAccessRoute({ name: "home" }, null), "logged-out cannot access app routes");
+assert(canAccessRoute({ name: "wishes" }, "D") && canAccessRoute({ name: "wishes" }, "mitive"), "both roles can open 許願池");
+
 
 assert(/^[a-f0-9]{64}$/.test(PIN_HASHES.D), "D hash is sha-256 hex");
 assert(/^[a-f0-9]{64}$/.test(PIN_HASHES.mitive), "mitive hash is sha-256 hex");

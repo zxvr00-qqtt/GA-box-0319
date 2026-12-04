@@ -13,7 +13,7 @@ export const PIN_HASHES = Object.freeze({
 });
 
 const OWNER_ROUTES = new Set(["owner", "pools", "pool", "data", "betManage", "kujiSetup"]);
-const MITIVE_ROUTES = new Set(["home", "game", "history", "bets", "bet", "betNew", "betStats"]);
+const MITIVE_ROUTES = new Set(["home", "game", "history", "bets", "bet", "betNew", "betStats", "wishes"]);
 
 function getStorage() {
   try {

@@ -2679,3 +2679,169 @@ body:has(.home-dock) #app {
     animation: none !important;
   }
 }
+
+/* 許願池 */
+.wish-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin: 8px 0 20px;
+  padding: 16px 14px;
+  text-align: left;
+  border: 0;
+  border-radius: var(--radius);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  position: relative;
+  overflow: hidden;
+  background:
+    linear-gradient(135deg, rgba(251, 191, 36, 0.16), rgba(192, 132, 252, 0.1) 52%, rgba(255, 255, 255, 0.03));
+  box-shadow: inset 0 0 0 1px rgba(251, 191, 36, 0.28), var(--shadow);
+}
+
+.wish-banner::after {
+  content: "";
+  position: absolute;
+  inset: auto -18% -55% auto;
+  width: 140px;
+  height: 140px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(251, 191, 36, 0.22), transparent 70%);
+  pointer-events: none;
+}
+
+.wish-banner:active {
+  transform: scale(0.98);
+}
+
+.wish-banner-icon {
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: linear-gradient(135deg, #f5d76e, #f0ab3a 58%, #e8a0ff);
+  color: #2a1408;
+  box-shadow: 0 6px 16px rgba(240, 171, 58, 0.28);
+}
+
+.wish-banner-text {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.wish-banner-text strong {
+  font-size: 1.28rem;
+  letter-spacing: 0.02em;
+  line-height: 1.2;
+}
+
+.wish-banner-text span {
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+
+.wish-banner-badge {
+  flex-shrink: 0;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.16);
+  color: #fde68a;
+  font-size: 0.72rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.wish-banner-go {
+  flex-shrink: 0;
+  color: var(--faint);
+  font-size: 1.6rem;
+  line-height: 1;
+  padding-right: 2px;
+}
+
+.wish-compose textarea {
+  min-height: 96px;
+}
+
+.wish-toolbar {
+  margin: 4px 0 18px;
+}
+
+.wish-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.wish-card {
+  display: grid;
+  gap: 8px;
+  padding: 14px 14px 12px;
+  border-radius: 16px;
+  background: var(--bg-card);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.wish-card.is-done {
+  opacity: 0.72;
+}
+
+.wish-text {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 1rem;
+  line-height: 1.45;
+}
+
+.wish-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wish-who {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(181, 107, 255, 0.16);
+  color: #e9d5ff;
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.wish-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.wish-del {
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(251, 113, 133, 0.12);
+  color: #fda4af;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wish-banner:active {
+    transform: none;
+  }
+}

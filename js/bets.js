@@ -460,6 +460,37 @@ function defaultStorage() {
   return defaultStorage._mem;
 }
 
+/**
+ * Record an already-decided result (for example 骰子比大小) as a settled bet.
+ * Unlike settleBet this is allowed for both roles, because the game itself
+ * decided the winner; D is not "judging" after the fact.
+ */
+export function recordSettledBet(fields, result, { role = "D", now = Date.now(), id } = {}) {
+  const outcome = result?.outcome;
+  if (outcome !== "D" && outcome !== "mitive" && outcome !== "draw") {
+    throw new Error("判定結果不正確。");
+  }
+  const createdBy = isRole(role) ? role : "D";
+  const bet = sanitizeBet({
+    ...fields,
+    id: id || makeId("bet"),
+    createdAt: now,
+    createdBy,
+    deadline: num(fields?.deadline, now) || now,
+    raise: null,
+    rematchId: null,
+    result: {
+      outcome,
+      winner: isRole(result.winner) ? result.winner : outcome === "draw" ? null : outcome,
+      settledAt: now,
+      settledBy: createdBy,
+      loserTask: text(result.loserTask),
+    },
+  });
+  if (!bet) throw new Error("請填寫主題。");
+  return bet;
+}
+
 export function createBetStore(storage = defaultStorage()) {
   const read = () => {
     try {

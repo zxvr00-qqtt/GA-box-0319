@@ -9,6 +9,15 @@ import {
   formatPoolLabel,
   poolNamesFromSettings,
 } from "./store.js";
+import {
+  duelStore,
+  compareHands,
+  classifyHand,
+  displayHandLabel,
+  formatCompareText,
+  betFieldsFromCompare,
+} from "./dice-duel.js";
+import { betStore, recordSettledBet, newlyTriggered } from "./bets.js";
 
 export const GAMES = [
   {
@@ -44,7 +53,7 @@ export const GAMES = [
     name: "骰子",
     type: 2,
     typeLabel: "第 2 類・擲點組合",
-    desc: "一次可擲 1 到 6 顆，每顆抽出一個項目",
+    desc: "一次可擲 1 到 6 顆抽出項目，或兩人比大小",
   },
   {
     id: "slots",
@@ -715,16 +724,102 @@ function clampDiceCount(value) {
   return Math.min(6, Math.max(1, n));
 }
 
+function modeSwitchHtml(mode) {
+  return `<div class="seg dice-mode-seg" data-seg="diceMode">
+      <button type="button" data-v="draw" class="${mode === "draw" ? "on" : ""}">抽出項目</button>
+      <button type="button" data-v="compare" class="${mode === "compare" ? "on" : ""}">比大小</button>
+    </div>`;
+}
+
+function rollPips(count) {
+  const bag = typeof window !== "undefined" ? window.__GAME_HUB_TEST_ROLLS : null;
+  const rolls = [];
+  for (let i = 0; i < count; i += 1) {
+    if (Array.isArray(bag) && bag.length) {
+      const next = bag.shift();
+      if (Array.isArray(next)) {
+        const padded = [...next];
+        while (padded.length < count) padded.push(1 + Math.floor(Math.random() * 6));
+        return padded.slice(0, count).map((n) => {
+          const v = Number.parseInt(n, 10);
+          return Number.isFinite(v) ? Math.min(6, Math.max(1, v)) : 1 + Math.floor(Math.random() * 6);
+        });
+      }
+      const v = Number.parseInt(next, 10);
+      rolls.push(Number.isFinite(v) ? Math.min(6, Math.max(1, v)) : 1 + Math.floor(Math.random() * 6));
+    } else {
+      rolls.push(1 + Math.floor(Math.random() * 6));
+    }
+  }
+  return rolls;
+}
+
+function animateDice(diceEls, rolls, done) {
+  const rollMs = delay(1150);
+  [...diceEls].forEach((die, i) => {
+    const spinX = 360 * (4 + i);
+    const spinY = 360 * (3 + i);
+    die.style.transition = "none";
+    die.style.transform = `rotateX(${spinX - 240}deg) rotateY(${spinY + 160}deg)`;
+    void die.offsetWidth;
+    die.style.transition = `transform ${rollMs / 1000}s cubic-bezier(0.2, 0.6, 0.2, 1)`;
+    die.style.transform = dieTransform(rolls[i], spinX, spinY);
+  });
+  window.setTimeout(done, rollMs + 80);
+}
+
 function mountDice(root, ui, game) {
-  const paint = () => {
+  let lastEntry = null;
+  let lastRolls = [];
+  let rolling = false;
+  let dRolls = null;
+  let mRolls = null;
+  let lastCompare = null;
+  let loserTask = "";
+  let recorded = false;
+
+  const roleOf = () => ui.getRole?.() || null;
+  const canEditToggles = () => roleOf() === "D" && !dRolls && !rolling;
+
+  const resetCompare = () => {
+    dRolls = null;
+    mRolls = null;
+    lastCompare = null;
+    loserTask = "";
+    recorded = false;
+  };
+
+  const bindMode = (locked) => {
+    root.querySelectorAll("[data-seg=diceMode] button").forEach((btn) => {
+      btn.disabled = Boolean(locked || rolling);
+      btn.addEventListener("click", () => {
+        if (locked || rolling) return;
+        const next = btn.dataset.v === "compare" ? "compare" : "draw";
+        if (next === duelStore.get().mode) return;
+        duelStore.set({ mode: next });
+        lastEntry = null;
+        lastRolls = [];
+        resetCompare();
+        haptic(8);
+        paint();
+      });
+    });
+  };
+
+  const paintDraw = () => {
+    const mode = "draw";
     const settings = store.getGameSettings(game.id);
     const items = itemsForGame(game.id);
     const count = clampDiceCount(settings.diceCount);
     if (!items.length) {
       emptyHint(root, "還沒有可抽出的題目。請先換題庫，或到「題庫管理」加入項目。", ui);
+      root.insertAdjacentHTML("afterbegin", modeSwitchHtml(mode));
+      bindMode(false);
       return;
     }
-    const selector = `<div class="field dice-count-field">
+    root.innerHTML = `
+      ${modeSwitchHtml(mode)}
+      <div class="field dice-count-field">
         <div class="field-label">骰子數量</div>
         <div class="seg dice-count-seg" data-seg="diceCount">
           ${[1, 2, 3, 4, 5, 6]
@@ -732,9 +827,7 @@ function mountDice(root, ui, game) {
             .join("")}
         </div>
       </div>
-      <p class="hint">一次擲出 ${count} 顆，每顆從題庫抽出一個項目${count > 1 && items.length >= count ? "，盡量不重複" : ""}。</p>`;
-    root.innerHTML = `
-      ${selector}
+      <p class="hint">一次擲出 ${count} 顆，每顆從題庫抽出一個項目${count > 1 && items.length >= count ? "，盡量不重複" : ""}。</p>
       <div class="dice-row" data-count="${count}">${Array.from({ length: count }, (_, i) => dieMarkup(i)).join("")}</div>
       <div data-result></div>
       ${actionsHtml(`<button type="button" class="btn btn-primary btn-block" data-act="roll">${lastEntry ? "再擲一次" : "擲骰"}</button>`)}`;
@@ -745,6 +838,7 @@ function mountDice(root, ui, game) {
     });
     if (lastEntry) paintResult(root.querySelector("[data-result]"), lastEntry, ui);
     bindChangePools(root, ui);
+    bindMode(false);
     root.querySelectorAll("[data-seg=diceCount] button").forEach((btn) => {
       btn.addEventListener("click", () => {
         if (rolling) return;
@@ -762,36 +856,190 @@ function mountDice(root, ui, game) {
       if (rolling) return;
       rolling = true;
       rollBtn.disabled = true;
-      root.querySelectorAll("[data-seg=diceCount] button").forEach((b) => {
+      root.querySelectorAll("[data-seg=diceCount] button, [data-seg=diceMode] button").forEach((b) => {
         b.disabled = true;
       });
       haptic(12);
-      const rolls = dice.map(() => 1 + Math.floor(Math.random() * 6));
+      const rolls = rollPips(count);
       const picks = drawDiceItems(items, count);
-      const rollMs = delay(1150);
-      dice.forEach((die, i) => {
-        const spinX = 360 * (4 + i);
-        const spinY = 360 * (3 + i);
-        die.style.transition = "none";
-        die.style.transform = `rotateX(${spinX - 240}deg) rotateY(${spinY + 160}deg)`;
-        void die.offsetWidth;
-        die.style.transition = `transform ${rollMs / 1000}s cubic-bezier(0.2, 0.6, 0.2, 1)`;
-        die.style.transform = dieTransform(rolls[i], spinX, spinY);
-      });
-
-      window.setTimeout(() => {
+      animateDice(dice, rolls, () => {
         haptic([16, 30, 22]);
-        const text = formatDiceResult(picks);
         lastRolls = rolls;
-        lastEntry = record(ui, game, text);
+        lastEntry = record(ui, game, formatDiceResult(picks));
         rolling = false;
         paint();
-      }, rollMs + 80);
+      });
     });
   };
-  let lastEntry = null;
-  let lastRolls = [];
-  let rolling = false;
+
+  const paintCompare = () => {
+    const duel = duelStore.get();
+    const items = itemsForGame(game.id);
+    const poolLabel = currentPoolLabel(game.id);
+    const editable = canEditToggles();
+    const midRound = Boolean(dRolls);
+    const dHand = dRolls ? classifyHand(dRolls) : null;
+    const mHand = mRolls ? classifyHand(mRolls) : null;
+    const dLabel = dHand ? displayHandLabel(dHand, duel) : "";
+    const mLabel = mHand ? displayHandLabel(mHand, duel) : "";
+    const turn = !dRolls ? "D" : !mRolls ? "mitive" : "";
+    const winner = lastCompare?.winner || "";
+
+    const side = (who, rolls, label, isTurn, isWin) => `
+      <section class="duel-side${isTurn ? " is-turn" : ""}${isWin ? " is-win" : ""}" data-side="${who}">
+        <header class="duel-side-head">
+          <h3>${who}</h3>
+          <span class="duel-hand">${escapeHtml(label || (isTurn ? "輪到擲骰" : "等待中"))}</span>
+        </header>
+        <div class="dice-row" data-count="3" data-who="${who}">${Array.from({ length: 3 }, (_, i) => dieMarkup(i)).join("")}</div>
+      </section>`;
+
+    let actions = "";
+    if (!dRolls) actions = `<button type="button" class="btn btn-primary btn-block" data-act="roll">D 擲骰</button>`;
+    else if (!mRolls) actions = `<button type="button" class="btn btn-primary btn-block" data-act="roll">mitive 擲骰</button>`;
+    else if (lastCompare?.outcome === "draw") {
+      actions = `<button type="button" class="btn btn-primary btn-block" data-act="reroll">重擲</button>`;
+    } else {
+      actions = `<button type="button" class="btn btn-primary btn-block" data-act="reroll">再來一局</button>`;
+    }
+    if (lastCompare && !recorded) {
+      actions += `<button type="button" class="btn btn-block" data-act="record-bet">記入對賭戰績</button>`;
+    } else if (recorded) {
+      actions += `<p class="faint" data-recorded>已記入對賭戰績</p>`;
+    }
+
+    let outcomeHtml = "";
+    if (lastCompare) {
+      const title =
+        lastCompare.outcome === "draw" ? "平手" : `${escapeHtml(lastCompare.winner)} 贏`;
+      const punish =
+        lastCompare.winner && loserTask
+          ? `<p>輸家 ${escapeHtml(lastCompare.winner === "D" ? "mitive" : "D")} 抽到：${escapeHtml(loserTask)}</p>`
+          : lastCompare.winner && !loserTask
+            ? `<p class="faint">沒有可抽的處罰題庫，這局只比出勝負。</p>`
+            : `<p class="faint">結果相同，可以重擲。</p>`;
+      outcomeHtml = `<article class="result-card duel-result">
+        <div class="label">本次結果</div>
+        <div class="text">${title}</div>
+        <p class="faint">${escapeHtml(lastCompare.aLabel)}　對　${escapeHtml(lastCompare.bLabel)}</p>
+        ${punish}
+      </article>`;
+    }
+
+    root.innerHTML = `
+      ${modeSwitchHtml("compare")}
+      <div class="duel-toggles">
+        <label class="check-row${editable ? "" : " is-locked"}">
+          <input type="checkbox" data-tog="handRank" ${duel.handRank ? "checked" : ""} ${editable ? "" : "disabled"} />
+          <span class="grow"><strong>牌型優先</strong><small>開了之後 444 比 665 大；關掉就只比三顆總和</small></span>
+        </label>
+        <label class="check-row${editable ? "" : " is-locked"}">
+          <input type="checkbox" data-tog="aceKill" ${duel.aceKill ? "checked" : ""} ${editable ? "" : "disabled"} />
+          <span class="grow"><strong>1 豹通殺</strong><small>1-1-1 贏過所有牌，兩種計分都適用</small></span>
+        </label>
+        ${roleOf() === "D" ? "" : '<p class="faint">這兩項由 D 設定</p>'}
+      </div>
+      <p class="hint">同一支手機輪流擲三顆，先 D 再 mitive，擲出就不能重來。</p>
+      <p class="faint">輸家從「${escapeHtml(poolLabel)}」抽一項處罰${items.length ? "" : "（還沒選題庫）"}。</p>
+      <div class="duel-boards">
+        ${side("D", dRolls, dLabel, turn === "D", winner === "D")}
+        ${side("mitive", mRolls, mLabel, turn === "mitive", winner === "mitive")}
+      </div>
+      <div data-result>${outcomeHtml}</div>
+      ${actionsHtml(actions)}`;
+
+    const applyShown = (who, rolls) => {
+      root.querySelectorAll(`.dice-row[data-who="${who}"] .die`).forEach((die, i) => {
+        die.style.transform = dieTransform((rolls && rolls[i]) || 1);
+        if (!rolls) die.classList.add("is-pending");
+      });
+    };
+    applyShown("D", dRolls);
+    applyShown("mitive", mRolls);
+
+    bindChangePools(root, ui);
+    bindMode(midRound);
+    root.querySelectorAll("[data-tog]").forEach((input) => {
+      input.addEventListener("change", () => {
+        if (!canEditToggles()) {
+          input.checked = Boolean(duelStore.get()[input.dataset.tog]);
+          return;
+        }
+        duelStore.set({ [input.dataset.tog]: input.checked });
+        haptic(8);
+        paint();
+      });
+    });
+    root.querySelector("[data-act=reroll]")?.addEventListener("click", () => {
+      if (rolling) return;
+      resetCompare();
+      haptic(8);
+      paint();
+    });
+    root.querySelector("[data-act=record-bet]")?.addEventListener("click", () => {
+      if (!lastCompare || recorded) return;
+      try {
+        const now = Date.now();
+        const fields = betFieldsFromCompare(lastCompare, { loserTask, now });
+        const before = betStore.get();
+        const bet = recordSettledBet(
+          fields,
+          { outcome: lastCompare.outcome, winner: lastCompare.winner, loserTask },
+          { role: roleOf() || "D", now },
+        );
+        betStore.addBet(bet);
+        recorded = true;
+        const after = betStore.get();
+        const fired = newlyTriggered(before.bets, after.bets, after.settings);
+        haptic([16, 30, 22]);
+        ui.toast?.("已記入對賭戰績");
+        if (fired.length) {
+          ui.notice?.({
+            title: "大處罰觸發",
+            body: `${fired.join("、")} 已輸滿 ${after.settings.lossThreshold} 場。${
+              after.settings.bigPunishment || "（D 還沒設定大處罰內容）"
+            }`,
+          });
+        }
+        paint();
+      } catch (err) {
+        ui.toast?.(err.message || "記入失敗");
+      }
+    });
+    const rollBtn = root.querySelector("[data-act=roll]");
+    rollBtn?.addEventListener("click", () => {
+      if (rolling) return;
+      const who = dRolls ? "mitive" : "D";
+      rolling = true;
+      rollBtn.disabled = true;
+      root.querySelectorAll("[data-seg=diceMode] button, [data-tog]").forEach((el) => {
+        el.disabled = true;
+      });
+      haptic(12);
+      const rolls = rollPips(3);
+      const dice = root.querySelectorAll(`.dice-row[data-who="${who}"] .die`);
+      dice.forEach((die) => die.classList.remove("is-pending"));
+      animateDice(dice, rolls, () => {
+        haptic([16, 30, 22]);
+        if (who === "D") dRolls = rolls;
+        else {
+          mRolls = rolls;
+          lastCompare = compareHands(dRolls, mRolls, duelStore.get());
+          loserTask = lastCompare.winner && items.length ? (window.__GAME_HUB_TEST_PUNISH || weightedPick(items).text) : "";
+          recorded = false;
+          record(ui, game, formatCompareText(lastCompare, { loserTask }));
+        }
+        rolling = false;
+        paint();
+      });
+    });
+  };
+
+  const paint = () => {
+    if (duelStore.get().mode === "compare") paintCompare();
+    else paintDraw();
+  };
+
   paint();
 }
 

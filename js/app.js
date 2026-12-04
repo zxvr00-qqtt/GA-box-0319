@@ -827,6 +827,8 @@ function renderGame(id) {
     toast,
     copyResult: (entry) => copyText(formatResultCopy(entry)),
     onResult: () => {},
+    getRole,
+    notice,
   }, { resumePlay });
 }
 

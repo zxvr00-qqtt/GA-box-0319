@@ -1,5 +1,7 @@
 import { store, formatTaipei, formatResultCopy } from "./store.js";
 import { getRole, setRole, clearRole, verifyRolePin, isOwnerRole, canAccessRoute } from "./auth.js";
+import { createBetViews } from "./bets-ui.js";
+import { betStore, countPending } from "./bets.js";
 import {
   TOKEN_HELP_URL,
   fetchRemoteContent,
@@ -42,6 +44,14 @@ function parseRoute() {
   if (parts[0] === "history") return { name: "history" };
   if (parts[0] === "data") return { name: "data" };
   if (parts[0] === "owner") return { name: "owner" };
+  if (parts[0] === "bets") {
+    if (!parts[1]) return { name: "bets" };
+    if (parts[1] === "new") return { name: "betNew" };
+    if (parts[1] === "rematch" && parts[2]) return { name: "betNew", rematchOf: parts[2] };
+    if (parts[1] === "stats") return { name: "betStats" };
+    if (parts[1] === "manage") return { name: "betManage" };
+    return { name: "bet", id: parts[1] };
+  }
   return { name: "home" };
 }
 
@@ -252,6 +262,19 @@ function setChrome(opts) {
 }
 
 
+const betViews = createBetViews({
+  view,
+  setChrome,
+  go,
+  toast,
+  confirm,
+  notice,
+  getRole,
+  copyText,
+  formatTaipei,
+  poolStore: store,
+});
+
 function startRoleSwitch() {
   if (!isOwnerRole()) return;
   loginState = { role: null, digits: "", error: "", busy: false };
@@ -394,6 +417,7 @@ function renderHome() {
         </aside>`
       : "";
 
+  const pendingBets = countPending(betStore.get().bets);
   view.innerHTML = `
     <section class="home-hero">
       <div class="home-kicker">Game Hub <span class="role-badge">${escapeHtml(role)}</span></div>
@@ -409,6 +433,12 @@ function renderHome() {
           <span class="tag">${escapeHtml(game.typeLabel)}</span>
         </button>`
       ).join("")}
+      <button type="button" class="game-card" data-go="#/bets">
+        <span class="game-icon">${iconSvg("bets")}</span>
+        <h3>對賭${pendingBets > 0 && isOwnerRole(role) ? ` <span class="badge">待判定 ${pendingBets}</span>` : ""}</h3>
+        <p>D 和 mitive 開賭約，寫條件、賭注與期限</p>
+        <span class="tag">第 3 類・賭約紀錄</span>
+      </button>
     </section>
     ${
       isOwnerRole(role)
@@ -823,6 +853,11 @@ function render() {
   else if (route.name === "history") renderHistory();
   else if (route.name === "data") renderData();
   else if (route.name === "owner") renderOwner();
+  else if (route.name === "bets") betViews.renderBetList();
+  else if (route.name === "betNew") betViews.renderBetNew({ rematchOf: route.rematchOf || null });
+  else if (route.name === "bet") betViews.renderBetDetail(route.id);
+  else if (route.name === "betStats") betViews.renderBetStats();
+  else if (route.name === "betManage") betViews.renderBetManage();
   else renderHome();
   window.scrollTo(0, 0);
 }
@@ -836,6 +871,7 @@ backBtn.addEventListener("click", () => {
   const route = parseRoute();
   if (route.name === "home") return;
   if (route.name === "pool") go("/pools", { replace: true });
+  else if (["betNew", "bet", "betStats", "betManage"].includes(route.name)) go("/bets", { replace: true });
   else go("/", { replace: true });
 });
 

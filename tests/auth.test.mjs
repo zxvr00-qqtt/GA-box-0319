@@ -44,6 +44,10 @@ assert(!canAccessRoute({ name: "owner" }, "mitive"), "mitive cannot open owner")
 assert(!canAccessRoute({ name: "pools" }, "mitive"), "mitive cannot open pools");
 assert(!canAccessRoute({ name: "pool" }, "mitive"), "mitive cannot open pool edit");
 assert(!canAccessRoute({ name: "data" }, "mitive"), "mitive cannot open import");
+assert(canAccessRoute({ name: "bets" }, "mitive") && canAccessRoute({ name: "bet" }, "mitive"), "mitive can use bets");
+assert(canAccessRoute({ name: "betNew" }, "mitive") && canAccessRoute({ name: "betStats" }, "mitive"), "mitive can create and see stats");
+assert(!canAccessRoute({ name: "betManage" }, "mitive"), "mitive cannot manage templates/big punishment");
+assert(canAccessRoute({ name: "betManage" }, "D"), "D can manage bets");
 assert(!canAccessRoute({ name: "home" }, null), "logged-out cannot access app routes");
 
 assert(/^[a-f0-9]{64}$/.test(PIN_HASHES.D), "D hash is sha-256 hex");

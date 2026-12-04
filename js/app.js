@@ -410,46 +410,37 @@ function renderHome() {
         </button>`
       ).join("")}
     </section>
-    <section class="home-actions">
-      <button type="button" class="action-row update-row" data-act="update-content">
-        <span class="action-ico">${iconSvg("data")}</span>
-        <span class="grow"><strong>更新題庫 <span class="badge" data-update-badge hidden>有新題庫</span></strong>
-        <span>${escapeHtml(versionLine)}</span></span>
-      </button>
-      ${
-        isOwnerRole(role)
-          ? `<button type="button" class="action-row" data-go="#/pools">
+    ${
+      isOwnerRole(role)
+        ? `<section class="home-actions">
+      <button type="button" class="action-row" data-go="#/pools">
         <span class="action-ico">${iconSvg("pools")}</span>
         <span class="grow"><strong>題庫管理</strong><span>新增、改寫或調整權重</span></span>
-      </button>`
-          : ""
-      }
-      <button type="button" class="action-row" data-go="#/history">
-        <span class="action-ico">${iconSvg("history")}</span>
-        <span class="grow"><strong>歷史紀錄</strong><span>最近抽出的結果，可複製貼上</span></span>
       </button>
-      ${
-        isOwnerRole(role)
-          ? `<button type="button" class="action-row" data-go="#/data">
+      <button type="button" class="action-row" data-go="#/data">
         <span class="action-ico">${iconSvg("data")}</span>
         <span class="grow"><strong>匯出／匯入</strong><span>用 JSON 在不同裝置間搬移資料</span></span>
       </button>
       <button type="button" class="action-row" data-go="#/owner">
         <span class="action-ico">${iconSvg("owner")}</span>
         <span class="grow"><strong>主人模式</strong><span>編輯發布設定、發布題庫</span></span>
-      </button>`
-          : ""
-      }
-    </section>
-    <div class="role-footer">
-      <span>目前身份：<strong>${escapeHtml(role)}</strong></span>
+      </button>
+    </section>`
+        : ""
+    }
+    ${tip}
+    <div class="home-dock">
+      <span class="dock-role">目前身份：<strong>${escapeHtml(role)}</strong></span>
+      <button type="button" class="dock-btn update-row" data-act="update-content" title="${escapeHtml(versionLine)}">
+        更新題庫<span class="badge" data-update-badge hidden>新</span>
+      </button>
+      <button type="button" class="dock-btn" data-go="#/history">歷史紀錄</button>
       ${
         isOwnerRole(role)
-          ? '<button type="button" class="btn btn-ghost" data-act="switch-role">切換身份</button>'
+          ? '<button type="button" class="dock-btn" data-act="switch-role">切換身份</button>'
           : ""
       }
-    </div>
-    ${tip}`;
+    </div>`;
 
   view.querySelectorAll("[data-game]").forEach((btn) => {
     btn.addEventListener("click", () => go(`/game/${btn.dataset.game}`));

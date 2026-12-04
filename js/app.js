@@ -1,5 +1,5 @@
 import { store, formatTaipei, formatResultCopy } from "./store.js";
-import { getRole, setRole, clearRole, verifyRolePin, isOwnerRole, canAccessRoute } from "./auth.js";
+import { getRole, setRole, clearRole, identifyUser, isOwnerRole, canAccessRoute } from "./auth.js";
 import { createBetViews } from "./bets-ui.js";
 import { betStore, countPending } from "./bets.js";
 import { createKujiViews } from "./kuji-ui.js";
@@ -360,8 +360,8 @@ function renderLogin() {
   const submitPin = async () => {
     if (loginState.busy || loginState.digits.length !== 4) return;
     setBusy(true);
-    const ok = await verifyRolePin(loginState.role, loginState.digits);
-    if (!ok) {
+    const user = await identifyUser(loginState.role, loginState.digits);
+    if (!user) {
       haptic([12, 40, 18]);
       loginState.digits = "";
       loginState.error = "PIN 不正確，請再試一次";
@@ -370,10 +370,9 @@ function renderLogin() {
       return;
     }
     haptic(16);
-    const role = loginState.role;
     loginState = { role: null, digits: "", error: "", busy: false };
-    setRole(role);
-    toast(`已以 ${role} 登入`);
+    setRole(user.role, user.id);
+    toast(`已以 ${user.role} 登入`);
     go("/", { replace: true });
   };
 

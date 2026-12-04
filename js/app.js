@@ -253,6 +253,7 @@ function setChrome(opts) {
 
 
 function startRoleSwitch() {
+  if (!isOwnerRole()) return;
   loginState = { role: null, digits: "", error: "", busy: false };
   clearRole();
   go("/", { replace: true });
@@ -273,15 +274,12 @@ function renderLogin() {
       <section class="login-screen">
         <p class="login-kicker">選擇身份</p>
         <h2>這台裝置要用哪一個身份？</h2>
-        <p class="hint">選好後輸入 4 位數 PIN。這台手機會記住，下次打開就直接進入。</p>
         <div class="role-pick">
           <button type="button" class="role-card" data-role="D">
             <strong>D</strong>
-            <span>主人，可編輯與發布題庫</span>
           </button>
           <button type="button" class="role-card" data-role="mitive">
             <strong>mitive</strong>
-            <span>可玩遊戲、更新題庫與查看紀錄</span>
           </button>
         </div>
       </section>`;
@@ -445,7 +443,11 @@ function renderHome() {
     </section>
     <div class="role-footer">
       <span>目前身份：<strong>${escapeHtml(role)}</strong></span>
-      <button type="button" class="btn btn-ghost" data-act="switch-role">切換身份</button>
+      ${
+        isOwnerRole(role)
+          ? '<button type="button" class="btn btn-ghost" data-act="switch-role">切換身份</button>'
+          : ""
+      }
     </div>
     ${tip}`;
 

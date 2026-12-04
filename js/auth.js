@@ -79,6 +79,7 @@ export function setRole(role) {
 }
 
 export function clearRole() {
+  if (getRole() === ROLES.mitive) return getRole();
   getStorage().removeItem(ROLE_KEY);
 }
 

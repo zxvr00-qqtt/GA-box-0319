@@ -182,7 +182,7 @@ function sanitizeGameSettings(raw) {
       merged.cols = clampInt(incoming.cols, 2, 6, fallback.cols);
     }
     if (id === "dice") {
-      merged.diceCount = incoming.diceCount === 2 ? 2 : 1;
+      merged.diceCount = clampInt(incoming.diceCount, 1, 6, fallback.diceCount || 1);
       merged.mode = incoming.mode === "multiplier" ? "multiplier" : "index";
     }
     if (id === "board") {
@@ -273,6 +273,28 @@ export function composeSlotResult(parts) {
   if (clean.length === 1) return clean[0];
   if (clean.length === 2) return `${clean[0]} ${clean[1]}`;
   return `${clean[0]} ${clean[1]}，${clean.slice(2).join("，")}`;
+}
+
+export function drawDiceItems(items, count, random = Math.random) {
+  const n = Math.max(1, Math.min(6, Math.round(Number(count) || 1)));
+  if (!items || !items.length) return [];
+  const unique = [];
+  const seen = new Set();
+  for (const item of items) {
+    const key = item.id || item.text;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(item);
+  }
+  const picks = [];
+  for (let i = 0; i < n; i += 1) {
+    const remaining = unique.filter(
+      (item) => !picks.some((picked) => (picked.id || picked.text) === (item.id || item.text))
+    );
+    const source = remaining.length ? remaining : unique;
+    picks.push(weightedPick(source, random));
+  }
+  return picks;
 }
 
 export function mapDiceToItem(items, total) {
@@ -513,6 +535,7 @@ export const store = {
     } else {
       data.gameSettings[gameId] = { ...current, ...patch };
     }
+    data.gameSettings = sanitizeGameSettings(data.gameSettings);
     persist(data);
     return data.gameSettings[gameId];
   },

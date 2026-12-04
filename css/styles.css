@@ -890,17 +890,52 @@ select:focus {
 }
 
 /* Dice */
+.dice-count-field {
+  margin: 4px 0 0;
+}
+
+.dice-count-seg {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  border-radius: 18px;
+}
+
 .dice-row {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
-  gap: 20px;
-  margin: 16px 0 20px;
+  align-items: flex-start;
+  gap: 16px 18px;
+  margin: 12px 0 16px;
   perspective: 800px;
+  --die-size: 88px;
+}
+
+.dice-row[data-count="4"],
+.dice-row[data-count="5"],
+.dice-row[data-count="6"] {
+  --die-size: 72px;
+  gap: 14px 16px;
+}
+
+.die-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.die-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--muted);
+  letter-spacing: 0.04em;
 }
 
 .die {
-  width: 88px;
-  height: 88px;
+  width: var(--die-size, 88px);
+  height: var(--die-size, 88px);
   position: relative;
   transform-style: preserve-3d;
   transition: transform 1.15s cubic-bezier(0.2, 0.6, 0.2, 1);
@@ -929,8 +964,10 @@ select:focus {
 }
 
 .pip {
-  width: 12px;
-  height: 12px;
+  width: 18%;
+  height: 18%;
+  max-width: 12px;
+  max-height: 12px;
   border-radius: 50%;
   background: #2a1230;
   margin: auto;

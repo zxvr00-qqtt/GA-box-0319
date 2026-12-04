@@ -5,6 +5,7 @@ import {
   shuffle,
   composeSlotResult,
   mapDiceToItem,
+  drawDiceItems,
   formatPoolLabel,
   poolNamesFromSettings,
 } from "./store.js";
@@ -43,7 +44,7 @@ export const GAMES = [
     name: "骰子",
     type: 2,
     typeLabel: "第 2 類・擲點組合",
-    desc: "擲一或兩顆骰，對應編號或當作倍率",
+    desc: "一次可擲 1 到 6 顆，每顆抽出一個項目",
   },
   {
     id: "slots",
@@ -672,8 +673,8 @@ function dieTransform(n, spinX = 0, spinY = 0) {
   return `rotateX(${spinX + x}deg) rotateY(${spinY + y}deg)`;
 }
 
-function dieMarkup() {
-  return `<div class="die">${[1, 2, 3, 4, 5, 6]
+function dieMarkup(index) {
+  const cube = `<div class="die">${[1, 2, 3, 4, 5, 6]
     .map((n) => {
       const rot =
         n === 1
@@ -687,53 +688,82 @@ function dieMarkup() {
                 : n === 2
                   ? "rotateX(90deg)"
                   : "rotateX(-90deg)";
-      return `<div class="die-face" data-n="${n}" style="transform:${rot} translateZ(44px)">${pips(n)}</div>`;
+      return `<div class="die-face" data-n="${n}" style="transform:${rot} translateZ(calc(var(--die-size, 88px) / 2))">${pips(n)}</div>`;
     })
     .join("")}</div>`;
+  if (index == null) return cube;
+  return `<div class="die-wrap">${cube}<span class="die-label">骰 ${index + 1}</span></div>`;
+}
+
+export function formatDiceResult(picks) {
+  return (picks || [])
+    .map((item, i) => `骰 ${i + 1}　${item.text}`)
+    .join("\n");
 }
 
 function pips(n) {
   return `<div class="pips">${Array.from({ length: 9 }, () => `<span class="pip"></span>`).join("")}</div>`;
 }
 
+function clampDiceCount(value) {
+  const n = Number.parseInt(value, 10);
+  if (!Number.isFinite(n)) return 1;
+  return Math.min(6, Math.max(1, n));
+}
+
 function mountDice(root, ui, game) {
-  const paint = (highlight = null, resultText = "") => {
+  const paint = () => {
     const settings = store.getGameSettings(game.id);
     const items = itemsForGame(game.id);
-    const count = settings.diceCount === 2 ? 2 : 1;
-    if (settings.mode === "index" && !items.length) {
-      emptyHint(root, "還沒有可對應的題目。請在設定裡勾選題庫，或先到「題庫管理」加入項目。", ui);
+    const count = clampDiceCount(settings.diceCount);
+    if (!items.length) {
+      emptyHint(root, "還沒有可抽出的題目。請先換題庫，或到「題庫管理」加入項目。", ui);
       return;
     }
-    const list =
-      settings.mode === "index"
-        ? `<div class="numbered-list">${items
-            .map(
-              (item, i) =>
-                `<div class="n-item${highlight === i ? " hit" : ""}"><b>${i + 1}</b><span>${escapeHtml(
-                  item.text
-                )}</span></div>`
-            )
-            .join("")}</div>
-           <p class="faint">骰到的點數對應編號；若超過題目數量會循環計算。</p>`
-        : `<p class="hint">擲出的點數會當成倍率${items.length ? "，並再從題庫抽出一個項目組合在一起" : ""}。</p>`;
+    const selector = `<div class="field dice-count-field">
+        <div class="field-label">骰子數量</div>
+        <div class="seg dice-count-seg" data-seg="diceCount">
+          ${[1, 2, 3, 4, 5, 6]
+            .map((n) => `<button type="button" data-v="${n}" class="${count === n ? "on" : ""}">${n}</button>`)
+            .join("")}
+        </div>
+      </div>
+      <p class="hint">一次擲出 ${count} 顆，每顆從題庫抽出一個項目${count > 1 && items.length >= count ? "，盡量不重複" : ""}。</p>`;
     root.innerHTML = `
-      <div class="dice-row">${dieMarkup().repeat(count)}</div>
-      ${list}
+      ${selector}
+      <div class="dice-row" data-count="${count}">${Array.from({ length: count }, (_, i) => dieMarkup(i)).join("")}</div>
       <div data-result></div>
       ${actionsHtml(`<button type="button" class="btn btn-primary btn-block" data-act="roll">${lastEntry ? "再擲一次" : "擲骰"}</button>`)}`;
     const dice = [...root.querySelectorAll(".die")];
     dice.forEach((die, i) => {
-      const shown = lastRolls[i] || (i === 1 ? 2 : 1);
+      const shown = lastRolls[i] || ((i % 6) + 1);
       die.style.transform = dieTransform(shown);
     });
     if (lastEntry) paintResult(root.querySelector("[data-result]"), lastEntry, ui);
     bindChangePools(root, ui);
-    const btn = root.querySelector("[data-act=roll]");
-    btn.addEventListener("click", () => {
-      btn.disabled = true;
+    root.querySelectorAll("[data-seg=diceCount] button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (rolling) return;
+        const next = clampDiceCount(btn.dataset.v);
+        if (next === count) return;
+        store.setGameSettings(game.id, { diceCount: next });
+        lastEntry = null;
+        lastRolls = [];
+        haptic(8);
+        paint();
+      });
+    });
+    const rollBtn = root.querySelector("[data-act=roll]");
+    rollBtn.addEventListener("click", () => {
+      if (rolling) return;
+      rolling = true;
+      rollBtn.disabled = true;
+      root.querySelectorAll("[data-seg=diceCount] button").forEach((b) => {
+        b.disabled = true;
+      });
       haptic(12);
       const rolls = dice.map(() => 1 + Math.floor(Math.random() * 6));
+      const picks = drawDiceItems(items, count);
       const rollMs = delay(1150);
       dice.forEach((die, i) => {
         const spinX = 360 * (4 + i);
@@ -747,33 +777,17 @@ function mountDice(root, ui, game) {
 
       window.setTimeout(() => {
         haptic([16, 30, 22]);
-        const total = rolls.reduce((a, b) => a + b, 0);
-        const rollLabel = rolls.length === 1 ? `擲出 ${rolls[0]}` : `擲出 ${rolls.join(" + ")} = ${total}`;
-        let text;
-        let hit = null;
-        if (settings.mode === "multiplier") {
-          if (items.length) {
-            const item = weightedPick(items);
-            text = `${item.text} × ${total}
-（${rollLabel}）`;
-          } else {
-            text = `倍率 × ${total}
-（${rollLabel}）`;
-          }
-        } else {
-          const mapped = mapDiceToItem(items, total);
-          hit = mapped.index;
-          text = `${mapped.item.text}
-（${rollLabel}，對應第 ${mapped.index + 1} 項）`;
-        }
+        const text = formatDiceResult(picks);
         lastRolls = rolls;
         lastEntry = record(ui, game, text);
-        paint(hit, text);
+        rolling = false;
+        paint();
       }, rollMs + 80);
     });
   };
   let lastEntry = null;
   let lastRolls = [];
+  let rolling = false;
   paint();
 }
 
@@ -1035,21 +1049,17 @@ export function settingsFormHtml(gameId) {
 
   let extra = "";
   if (gameId === "dice") {
+    const diceCount = clampDiceCount(settings.diceCount);
     extra = `
       <div class="field">
         <div class="field-label">骰子數量</div>
-        <div class="seg" data-seg="diceCount">
-          <button type="button" data-v="1" class="${settings.diceCount !== 2 ? "on" : ""}">1 顆</button>
-          <button type="button" data-v="2" class="${settings.diceCount === 2 ? "on" : ""}">2 顆</button>
+        <div class="seg dice-count-seg" data-seg="diceCount">
+          ${[1, 2, 3, 4, 5, 6]
+            .map((n) => `<button type="button" data-v="${n}" class="${diceCount === n ? "on" : ""}">${n} 顆</button>`)
+            .join("")}
         </div>
       </div>
-      <div class="field">
-        <div class="field-label">點數用法</div>
-        <div class="seg" data-seg="mode">
-          <button type="button" data-v="index" class="${settings.mode !== "multiplier" ? "on" : ""}">對應編號</button>
-          <button type="button" data-v="multiplier" class="${settings.mode === "multiplier" ? "on" : ""}">當作倍率</button>
-        </div>
-      </div>`;
+      <p class="faint">每顆骰子會從題庫抽出一個項目，和遊戲畫面裡的選擇是同一項設定。</p>`;
   }
   if (gameId === "grid") {
     extra = `
@@ -1101,10 +1111,8 @@ export function readSettingsForm(gameId, sheet) {
   const poolIds = [...sheet.querySelectorAll('input[name="poolIds"]:checked')].map((el) => el.value);
   const patch = { poolIds };
   if (gameId === "dice") {
-    const count = sheet.querySelector('[data-seg=diceCount] button.on')?.dataset.v;
-    const mode = sheet.querySelector('[data-seg=mode] button.on')?.dataset.v;
-    patch.diceCount = count === "2" ? 2 : 1;
-    patch.mode = mode === "multiplier" ? "multiplier" : "index";
+    const count = sheet.querySelector("[data-seg=diceCount] button.on")?.dataset.v;
+    patch.diceCount = clampDiceCount(count);
   }
   if (gameId === "grid") {
     const shape = sheet.querySelector("[data-seg=shape] button.on")?.dataset.v || "4x4";

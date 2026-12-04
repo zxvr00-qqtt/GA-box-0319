@@ -94,6 +94,8 @@ export function iconSvg(id) {
       '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><path d="M12 8v5l3 2"/></svg>',
     data:
       '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v10M8 9l4-4 4 4M6 16v3h12v-3"/></svg>',
+    owner:
+      '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="3.2"/><path d="M6.5 19.5c.6-3.2 2.6-5 5.5-5s4.9 1.8 5.5 5"/></svg>',
   };
   return icons[id] || icons.box;
 }

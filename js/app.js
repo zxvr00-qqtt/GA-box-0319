@@ -1,4 +1,5 @@
 import { store, formatTaipei, formatResultCopy } from "./store.js";
+import { getRole, setRole, clearRole, verifyRolePin, isOwnerRole, canAccessRoute } from "./auth.js";
 import {
   TOKEN_HELP_URL,
   fetchRemoteContent,
@@ -29,6 +30,7 @@ const modalRoot = document.getElementById("modal-root");
 let currentGameId = null;
 let toastTimer = 0;
 let skipGamePicker = false;
+let loginState = { role: null, digits: "", error: "", busy: false };
 
 function parseRoute() {
   const raw = (location.hash || "#/").replace(/^#/, "") || "/";
@@ -249,8 +251,127 @@ function setChrome(opts) {
   extraBtn.onclick = opts.onExtra || null;
 }
 
+
+function startRoleSwitch() {
+  loginState = { role: null, digits: "", error: "", busy: false };
+  clearRole();
+  go("/", { replace: true });
+}
+
+function roleCaption(role) {
+  return role === "D" ? "主人，可編輯與發布題庫" : "可玩遊戲、更新題庫與查看紀錄";
+}
+
+function renderLogin() {
+  setChrome({
+    title: loginState.role ? "輸入 PIN" : "任務遊戲盒",
+    subtitle: loginState.role || "",
+    back: Boolean(loginState.role),
+  });
+  if (!loginState.role) {
+    view.innerHTML = `
+      <section class="login-screen">
+        <p class="login-kicker">選擇身份</p>
+        <h2>這台裝置要用哪一個身份？</h2>
+        <p class="hint">選好後輸入 4 位數 PIN。這台手機會記住，下次打開就直接進入。</p>
+        <div class="role-pick">
+          <button type="button" class="role-card" data-role="D">
+            <strong>D</strong>
+            <span>主人，可編輯與發布題庫</span>
+          </button>
+          <button type="button" class="role-card" data-role="mitive">
+            <strong>mitive</strong>
+            <span>可玩遊戲、更新題庫與查看紀錄</span>
+          </button>
+        </div>
+      </section>`;
+    view.querySelectorAll("[data-role]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        loginState = { role: btn.dataset.role, digits: "", error: "", busy: false };
+        haptic(8);
+        renderLogin();
+      });
+    });
+    return;
+  }
+
+  const filled = loginState.digits.length;
+  const dots = Array.from(
+    { length: 4 },
+    (_, i) => `<span class="pin-dot${i < filled ? " filled" : ""}"></span>`
+  ).join("");
+  const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "del"];
+  view.innerHTML = `
+    <section class="login-screen">
+      <p class="login-kicker">以 ${escapeHtml(loginState.role)} 登入</p>
+      <h2>輸入 4 位數 PIN</h2>
+      <p class="hint">${escapeHtml(roleCaption(loginState.role))}</p>
+      <div class="pin-dots${loginState.error ? " shake" : ""}" data-pin-dots>${dots}</div>
+      <p class="pin-error" data-pin-error>${loginState.error ? escapeHtml(loginState.error) : ""}</p>
+      <div class="pin-pad">
+        ${keys
+          .map((key) =>
+            key === ""
+              ? `<span class="pin-key-spacer"></span>`
+              : key === "del"
+                ? `<button type="button" class="pin-key pin-key-del" data-key="del" aria-label="刪除">⌫</button>`
+                : `<button type="button" class="pin-key" data-key="${key}">${key}</button>`
+          )
+          .join("")}
+      </div>
+    </section>`;
+
+  const keypad = view.querySelectorAll("[data-key]");
+  const setBusy = (busy) => {
+    loginState.busy = busy;
+    keypad.forEach((btn) => {
+      btn.disabled = busy;
+    });
+  };
+
+  const submitPin = async () => {
+    if (loginState.busy || loginState.digits.length !== 4) return;
+    setBusy(true);
+    const ok = await verifyRolePin(loginState.role, loginState.digits);
+    if (!ok) {
+      haptic([12, 40, 18]);
+      loginState.digits = "";
+      loginState.error = "PIN 不正確，請再試一次";
+      loginState.busy = false;
+      renderLogin();
+      return;
+    }
+    haptic(16);
+    const role = loginState.role;
+    loginState = { role: null, digits: "", error: "", busy: false };
+    setRole(role);
+    toast(`已以 ${role} 登入`);
+    go("/", { replace: true });
+  };
+
+  keypad.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (loginState.busy) return;
+      const key = btn.dataset.key;
+      loginState.error = "";
+      if (key === "del") {
+        loginState.digits = loginState.digits.slice(0, -1);
+        renderLogin();
+        return;
+      }
+      if (!/^\d$/.test(key) || loginState.digits.length >= 4) return;
+      loginState.digits += key;
+      renderLogin();
+      if (loginState.digits.length === 4) {
+        window.setTimeout(() => submitPin(), 40);
+      }
+    });
+  });
+}
+
 function renderHome() {
-  setChrome({ title: "任務遊戲盒" });
+  const role = getRole();
+  setChrome({ title: "任務遊戲盒", subtitle: role || "" });
   const meta = store.getContentMeta();
   const versionLine = `目前：第 ${meta.version} 版・${formatPublishedAtDisplay(meta.publishedAt)}`;
   const standalone =
@@ -277,7 +398,7 @@ function renderHome() {
 
   view.innerHTML = `
     <section class="home-hero">
-      <div class="home-kicker">Game Hub</div>
+      <div class="home-kicker">Game Hub <span class="role-badge">${escapeHtml(role)}</span></div>
       <h2>選一個遊戲，抽出今天的任務</h2>
       <p>題庫可以自己改，遊戲之間也能混著用。</p>
     </section>
@@ -297,19 +418,35 @@ function renderHome() {
         <span class="grow"><strong>更新題庫 <span class="badge" data-update-badge hidden>有新題庫</span></strong>
         <span>${escapeHtml(versionLine)}</span></span>
       </button>
-      <button type="button" class="action-row" data-go="#/pools">
+      ${
+        isOwnerRole(role)
+          ? `<button type="button" class="action-row" data-go="#/pools">
         <span class="action-ico">${iconSvg("pools")}</span>
         <span class="grow"><strong>題庫管理</strong><span>新增、改寫或調整權重</span></span>
-      </button>
+      </button>`
+          : ""
+      }
       <button type="button" class="action-row" data-go="#/history">
         <span class="action-ico">${iconSvg("history")}</span>
         <span class="grow"><strong>歷史紀錄</strong><span>最近抽出的結果，可複製貼上</span></span>
       </button>
-      <button type="button" class="action-row" data-go="#/data">
+      ${
+        isOwnerRole(role)
+          ? `<button type="button" class="action-row" data-go="#/data">
         <span class="action-ico">${iconSvg("data")}</span>
         <span class="grow"><strong>匯出／匯入</strong><span>用 JSON 在不同裝置間搬移資料</span></span>
       </button>
+      <button type="button" class="action-row" data-go="#/owner">
+        <span class="action-ico">${iconSvg("owner")}</span>
+        <span class="grow"><strong>主人模式</strong><span>編輯發布設定、發布題庫</span></span>
+      </button>`
+          : ""
+      }
     </section>
+    <div class="role-footer">
+      <span>目前身份：<strong>${escapeHtml(role)}</strong></span>
+      <button type="button" class="btn btn-ghost" data-act="switch-role">切換身份</button>
+    </div>
     ${tip}`;
 
   view.querySelectorAll("[data-game]").forEach((btn) => {
@@ -324,6 +461,14 @@ function renderHome() {
   });
   view.querySelector("[data-act=update-content]")?.addEventListener("click", () => {
     handleUpdateContent();
+  });
+  view.querySelector("[data-act=switch-role]")?.addEventListener("click", () => {
+    confirm({
+      title: "切換身份？",
+      body: "會回到登入畫面，下次進入需要再輸入 PIN。這台裝置上已儲存的權杖不會被清除。",
+      ok: "切換身份",
+      onOk: startRoleSwitch,
+    });
   });
   updateContentBadge();
 }
@@ -597,7 +742,7 @@ function renderData() {
       <button type="button" class="btn btn-primary btn-block" data-act="import">匯入並覆蓋</button>
       <button type="button" class="btn btn-danger btn-block" data-act="reset">恢復示範題庫</button>
     </div>
-    <p class="owner-entry"><button type="button" class="linkish" data-act="owner">主人模式</button></p>`;
+`;
   view.querySelector("[data-act=copy]").addEventListener("click", () => {
     copyText(document.getElementById("export-box").value);
   });
@@ -623,7 +768,6 @@ function renderData() {
       },
     });
   });
-  view.querySelector("[data-act=owner]").addEventListener("click", () => enterOwner());
   view.querySelector("[data-act=reset]").addEventListener("click", () => {
     confirm({
       title: "恢復示範題庫？",
@@ -669,7 +813,17 @@ function renderGame(id) {
 function render() {
   closeModal();
   currentGameId = null;
+  const role = getRole();
+  document.body.classList.toggle("is-login", !role);
+  if (!role) {
+    renderLogin();
+    return;
+  }
   const route = parseRoute();
+  if (!canAccessRoute(route, role)) {
+    go("/", { replace: true });
+    return;
+  }
   if (route.name === "game") renderGame(route.id);
   else if (route.name === "pools") renderPools();
   else if (route.name === "pool") renderPool(route.id);
@@ -681,6 +835,11 @@ function render() {
 }
 
 backBtn.addEventListener("click", () => {
+  if (!getRole() && loginState.role) {
+    loginState = { role: null, digits: "", error: "", busy: false };
+    renderLogin();
+    return;
+  }
   const route = parseRoute();
   if (route.name === "home") return;
   if (route.name === "pool") go("/pools", { replace: true });
@@ -761,23 +920,6 @@ function renderOwner() {
   });
 }
 
-function bindTitleOwnerEntry() {
-  let timer = 0;
-  const start = () => {
-    if (parseRoute().name !== "home") return;
-    window.clearTimeout(timer);
-    timer = window.setTimeout(() => {
-      haptic(18);
-      enterOwner();
-    }, 700);
-  };
-  const cancel = () => window.clearTimeout(timer);
-  titleEl.addEventListener("pointerdown", start);
-  titleEl.addEventListener("pointerup", cancel);
-  titleEl.addEventListener("pointerleave", cancel);
-  titleEl.addEventListener("pointercancel", cancel);
-}
-
 function showUpdateBanner(worker) {
   const bar = document.getElementById("sw-banner");
   const btn = document.getElementById("sw-banner-btn");
@@ -820,12 +962,10 @@ function registerServiceWorker() {
 window.addEventListener("hashchange", render);
 if (document.readyState === "loading") {
   window.addEventListener("DOMContentLoaded", () => {
-    bindTitleOwnerEntry();
     render();
     checkRemoteContent({ silent: true });
   });
 } else {
-  bindTitleOwnerEntry();
   render();
   checkRemoteContent({ silent: true });
 }

@@ -1484,3 +1484,189 @@ select:focus {
 .history-item .meta {
   margin-top: 4px;
 }
+
+
+/* Login / role */
+.role-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(255, 95, 168, 0.18);
+  color: #f5d0fe;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: none;
+  vertical-align: middle;
+}
+
+.role-footer {
+  margin-top: 28px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.role-footer strong {
+  color: var(--text);
+}
+
+.role-footer .btn {
+  min-height: 40px;
+  padding: 6px 12px;
+  flex-shrink: 0;
+}
+
+.login-screen {
+  padding: 12px 0 24px;
+}
+
+.login-kicker {
+  margin: 0 0 8px;
+  color: var(--accent);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+
+.login-screen h2 {
+  margin: 0 0 8px;
+  font-size: 1.55rem;
+  line-height: 1.25;
+}
+
+.role-pick {
+  display: grid;
+  gap: 14px;
+  margin-top: 28px;
+}
+
+.role-card {
+  display: block;
+  width: 100%;
+  min-height: 96px;
+  padding: 20px 18px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--bg-card);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px var(--line), var(--shadow);
+}
+
+.role-card:active {
+  transform: scale(0.99);
+  background: var(--bg-card-hover);
+}
+
+.role-card strong {
+  display: block;
+  font-size: 1.45rem;
+  letter-spacing: 0.02em;
+}
+
+.role-card span {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.pin-dots {
+  display: flex;
+  justify-content: center;
+  gap: 18px;
+  margin: 28px 0 10px;
+}
+
+.pin-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid var(--muted);
+  background: transparent;
+}
+
+.pin-dot.filled {
+  background: var(--text);
+  border-color: var(--text);
+}
+
+.pin-dots.shake {
+  animation: pin-shake 0.42s ease;
+}
+
+@keyframes pin-shake {
+  0%,
+  100% { transform: translateX(0); }
+  20% { transform: translateX(-10px); }
+  40% { transform: translateX(10px); }
+  60% { transform: translateX(-7px); }
+  80% { transform: translateX(7px); }
+}
+
+.pin-error {
+  min-height: 1.5em;
+  margin: 0 0 16px;
+  text-align: center;
+  color: var(--danger);
+  font-size: 0.88rem;
+  font-weight: 650;
+}
+
+.pin-pad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  max-width: 288px;
+  margin: 8px auto 0;
+}
+
+.pin-key {
+  width: 72px;
+  height: 72px;
+  margin: 0 auto;
+  border: 0;
+  border-radius: 50%;
+  background: var(--bg-card);
+  color: var(--text);
+  font: inherit;
+  font-size: 1.45rem;
+  font-weight: 650;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.pin-key:active {
+  transform: scale(0.96);
+  background: var(--bg-card-hover);
+}
+
+.pin-key:disabled {
+  opacity: 0.55;
+}
+
+.pin-key-del {
+  font-size: 1.2rem;
+}
+
+.pin-key-spacer {
+  width: 72px;
+  height: 72px;
+  margin: 0 auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pin-dots.shake {
+    animation: none;
+  }
+}

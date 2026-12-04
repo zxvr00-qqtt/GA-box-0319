@@ -1,4 +1,4 @@
-const CACHE = "task-game-box-v5";
+const CACHE = "task-game-box-v6";
 const ASSETS = [
   "./",
   "./index.html",
@@ -8,6 +8,7 @@ const ASSETS = [
   "./js/app.js",
   "./js/games.js",
   "./js/publish.js",
+  "./js/auth.js",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
   "./icons/apple-touch-icon.png",

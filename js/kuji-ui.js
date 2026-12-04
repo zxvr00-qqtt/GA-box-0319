@@ -158,7 +158,6 @@ export function createKujiViews(ctx) {
     const d = isD();
     setChrome({
       title: "一番賞",
-      subtitle: "抽籤，抽到什麼就是什麼",
       back: true,
       extraLabel: d ? "設定" : undefined,
       onExtra: d ? () => go("/kuji/setup") : null,

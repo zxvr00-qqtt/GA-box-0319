@@ -67,12 +67,13 @@ assert(displayHandLabel(classifyHand([6, 6, 5]), off) === "17 點", "sum mode sh
 assert(displayHandLabel(classifyHand([1, 1, 1]), { handRank: true, aceKill: true }) === "1 豹通殺", "ace label");
 
 // settings
-assert(defaultDuelSettings().mode === "draw" && defaultDuelSettings().handRank === false && defaultDuelSettings().aceKill === false, "defaults");
+assert(defaultDuelSettings().mode === "liar" && defaultDuelSettings().handRank === false && defaultDuelSettings().aceKill === false, "defaults");
 assert(sanitizeDuelSettings({ mode: "compare", handRank: 1, aceKill: "yes" }).handRank === true, "truthy toggles");
-assert(sanitizeDuelSettings({ mode: "nope" }).mode === "draw", "unknown mode falls back to draw");
+assert(sanitizeDuelSettings({ mode: "nope" }).mode === "liar", "unknown mode falls back to 骰鐘吹牛");
+assert(sanitizeDuelSettings({ mode: "draw" }).mode === "liar", "old saved 抽出項目 mode migrates to 骰鐘吹牛");
 const mem = { map: new Map(), getItem(k){return this.map.has(k)?this.map.get(k):null;}, setItem(k,v){this.map.set(k,String(v));}, removeItem(k){this.map.delete(k);} };
 const store = createDuelStore(mem);
-assert(store.get().mode === "draw", "empty store defaults");
+assert(store.get().mode === "liar", "empty store defaults");
 assert(store.set({ mode: "compare", handRank: true }).mode === "compare", "persists mode");
 assert(store.get().handRank === true, "reads back");
 

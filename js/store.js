@@ -1,4 +1,5 @@
 import { defaultKujiConfig, sanitizeKujiConfig } from "./kuji.js";
+import { defaultLiarSettings, sanitizeLiarSettings } from "./liar-dice.js";
 
 const STORAGE_KEY = "task-game-box-v1";
 const CONTENT_META_KEY = "task-game-box-content-meta-v1";
@@ -99,7 +100,7 @@ export function buildDefaultData() {
       wheel: { poolIds: ["adventure", "task"], mode: "stay" },
       cards: { poolIds: ["adventure", "task"] },
       grid: { poolIds: ["adventure", "truth", "task"], size: 4, rows: 4, cols: 4 },
-      dice: { poolIds: ["exercise"], diceCount: 1, mode: "index" },
+      dice: { poolIds: ["exercise"], liar: defaultLiarSettings() },
       slots: {
         reels: [
           { label: "動作", poolIds: ["exercise"] },
@@ -212,8 +213,9 @@ function sanitizeGameSettings(raw) {
       merged.cols = size;
     }
     if (id === "dice") {
-      merged.diceCount = clampInt(incoming.diceCount, 1, 6, fallback.diceCount || 1);
-      merged.mode = incoming.mode === "multiplier" ? "multiplier" : "index";
+      // 抽出項目 mode is gone: diceCount / mode (index|multiplier) from older saves and
+      // published content are dropped here. poolIds now only feeds 比大小 penalties.
+      merged.liar = sanitizeLiarSettings(incoming.liar, fallback.liar);
     }
     if (id === "wheel") {
       merged.mode = incoming.mode === "remove" ? "remove" : "stay";
@@ -247,13 +249,6 @@ export function sanitizeWheelState(raw) {
     ? [...new Set(raw.orderIds.map((id) => String(id)).filter(Boolean))]
     : [];
   return { signature, removedIds, orderIds };
-}
-
-function clampInt(value, min, max, fallback) {
-
-  const n = Number.parseInt(value, 10);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.min(max, Math.max(min, n));
 }
 
 function sanitizeHistory(raw) {
@@ -325,34 +320,6 @@ export function composeSlotResult(parts) {
   if (clean.length === 1) return clean[0];
   if (clean.length === 2) return `${clean[0]} ${clean[1]}`;
   return `${clean[0]} ${clean[1]}，${clean.slice(2).join("，")}`;
-}
-
-export function drawDiceItems(items, count, random = Math.random) {
-  const n = Math.max(1, Math.min(6, Math.round(Number(count) || 1)));
-  if (!items || !items.length) return [];
-  const unique = [];
-  const seen = new Set();
-  for (const item of items) {
-    const key = item.id || item.text;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    unique.push(item);
-  }
-  const picks = [];
-  for (let i = 0; i < n; i += 1) {
-    const remaining = unique.filter(
-      (item) => !picks.some((picked) => (picked.id || picked.text) === (item.id || item.text))
-    );
-    const source = remaining.length ? remaining : unique;
-    picks.push(weightedPick(source, random));
-  }
-  return picks;
-}
-
-export function mapDiceToItem(items, total) {
-  if (!items.length) return null;
-  const index = ((Number(total) - 1) % items.length + items.length) % items.length;
-  return { item: items[index], index, total };
 }
 
 export function formatTaipei(ts) {
@@ -586,7 +553,12 @@ export const store = {
         })),
       };
     } else {
-      data.gameSettings[gameId] = { ...current, ...patch };
+      const merged = { ...current, ...patch };
+      // Partial rule patches (e.g. only minCount) keep the other 骰鐘吹牛 rules.
+      if (gameId === "dice" && patch.liar && typeof patch.liar === "object") {
+        merged.liar = { ...current.liar, ...patch.liar };
+      }
+      data.gameSettings[gameId] = merged;
     }
     data.gameSettings = sanitizeGameSettings(data.gameSettings);
     persist(data);

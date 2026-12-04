@@ -4,8 +4,6 @@ import {
   weightedBag,
   shuffle,
   composeSlotResult,
-  mapDiceToItem,
-  drawDiceItems,
   formatPoolLabel,
   poolNamesFromSettings,
   clampGridSize,
@@ -21,55 +19,50 @@ import {
   betFieldsFromCompare,
 } from "./dice-duel.js";
 import { betStore, recordSettledBet, newlyTriggered } from "./bets.js";
+import { mountLiarDice } from "./liar-ui.js";
+import { sanitizeLiarSettings, LIAR_MIN_COUNT_RANGE } from "./liar-dice.js";
 
 export const GAMES = [
   {
     id: "wheel",
     name: "轉盤",
     type: 1,
-    typeLabel: "第 1 類・抽出一項",
     desc: "轉動轉盤，停在哪格就做哪項",
   },
   {
     id: "cards",
     name: "抽卡",
     type: 1,
-    typeLabel: "第 1 類・抽出一項",
     desc: "從洗好的牌堆翻出一張",
   },
   {
     id: "grid",
     name: "戳格子",
     type: 1,
-    typeLabel: "第 1 類・抽出一項",
     desc: "點開格子揭曉任務，開過的會留下",
   },
   {
     id: "kuji",
     name: "一番賞",
     type: 1,
-    typeLabel: "第 1 類・抽出一項",
     desc: "A～L 賞一整套籤，抽過不放回，抽完送最後賞",
   },
   {
     id: "dice",
     name: "骰子",
     type: 2,
-    typeLabel: "第 2 類・擲點組合",
-    desc: "一次可擲 1 到 6 顆抽出項目，或兩人比大小",
+    desc: "骰鐘吹牛，或兩人比大小",
   },
   {
     id: "slots",
     name: "老虎機",
     type: 2,
-    typeLabel: "第 2 類・擲點組合",
     desc: "三欄分別抽出動作、次數與附加條件",
   },
   {
     id: "board",
     name: "大富翁",
     type: 2,
-    typeLabel: "第 2 類・擲點組合",
     desc: "擲骰前進，停在哪一格就做那一格",
   },
 ];
@@ -138,6 +131,8 @@ export function canConfigureGame(role) {
 
 export function shouldShowPoolPicker(role, options = {}) {
   if (options.resumePlay) return false;
+  // 骰子 opens straight into 骰鐘吹牛; its pools (penalties) are picked in 遊戲設定.
+  if (options.gameId === "dice") return false;
   return canConfigureGame(role);
 }
 
@@ -236,7 +231,7 @@ export function mountGame(gameId, root, ui, options = {}) {
     mounts[gameId](screen, { ...ui, changePools: showPicker }, game);
   };
 
-  if (shouldShowPoolPicker(ui?.getRole?.(), options)) showPicker();
+  if (shouldShowPoolPicker(ui?.getRole?.(), { ...options, gameId })) showPicker();
   else showPlay();
 }
 
@@ -446,17 +441,21 @@ export function markWheelRemoved(state, itemId, settings, items) {
   return current;
 }
 
-export function prizeResultHtml(text) {
+export function prizeResultHtml(text, { actions = true } = {}) {
   const lastText = text || "";
   return `
     <article class="poke-result${lastText ? "" : " is-empty"}">
       <span class="label">開獎</span>
       <span class="text">${lastText ? escapeHtml(lastText) : ""}</span>
-    </article>
+    </article>${
+      actions
+        ? `
     <div class="poke-actions">
       <button type="button" class="btn poke-copy" data-act="copy" ${lastText ? "" : "disabled"}>COPY</button>
       <button type="button" class="btn poke-shuffle" data-act="shuffle">洗牌</button>
-    </div>`;
+    </div>`
+        : ""
+    }`;
 }
 
 function bindPrizeCopy(root, ui) {
@@ -998,25 +997,13 @@ function dieMarkup(index) {
   return `<div class="die-wrap">${cube}<span class="die-label">骰 ${index + 1}</span></div>`;
 }
 
-export function formatDiceResult(picks) {
-  return (picks || [])
-    .map((item, i) => `骰 ${i + 1}　${item.text}`)
-    .join("\n");
-}
-
 function pips(n) {
   return `<div class="pips">${Array.from({ length: 9 }, () => `<span class="pip"></span>`).join("")}</div>`;
 }
 
-function clampDiceCount(value) {
-  const n = Number.parseInt(value, 10);
-  if (!Number.isFinite(n)) return 1;
-  return Math.min(6, Math.max(1, n));
-}
-
 function modeSwitchHtml(mode) {
   return `<div class="seg dice-mode-seg" data-seg="diceMode">
-      <button type="button" data-v="draw" class="${mode === "draw" ? "on" : ""}">抽出項目</button>
+      <button type="button" data-v="liar" class="${mode === "liar" ? "on" : ""}">骰鐘吹牛</button>
       <button type="button" data-v="compare" class="${mode === "compare" ? "on" : ""}">比大小</button>
     </div>`;
 }
@@ -1059,8 +1046,6 @@ function animateDice(diceEls, rolls, done) {
 }
 
 function mountDice(root, ui, game) {
-  let lastEntry = null;
-  let lastRolls = [];
   let rolling = false;
   let dRolls = null;
   let mRolls = null;
@@ -1084,11 +1069,9 @@ function mountDice(root, ui, game) {
       btn.disabled = Boolean(locked || rolling);
       btn.addEventListener("click", () => {
         if (locked || rolling) return;
-        const next = btn.dataset.v === "compare" ? "compare" : "draw";
+        const next = btn.dataset.v === "compare" ? "compare" : "liar";
         if (next === duelStore.get().mode) return;
         duelStore.set({ mode: next });
-        lastEntry = null;
-        lastRolls = [];
         resetCompare();
         haptic(8);
         paint();
@@ -1096,75 +1079,35 @@ function mountDice(root, ui, game) {
     });
   };
 
-  const paintDraw = () => {
-    const mode = "draw";
-    const settings = store.getGameSettings(game.id);
-    const items = itemsForGame(game.id);
-    const count = clampDiceCount(settings.diceCount);
-    if (!items.length) {
-      emptyHint(root, "還沒有可抽出的題目。請先換題庫，或到「題庫管理」加入項目。", ui);
-      root.insertAdjacentHTML("afterbegin", modeSwitchHtml(mode));
-      bindMode(false);
-      return;
-    }
-    root.innerHTML = `
-      ${modeSwitchHtml(mode)}
-      ${
-        canConfigureGame(roleOf())
-          ? `<div class="field dice-count-field">
-        <div class="field-label">骰子數量</div>
-        <div class="seg dice-count-seg" data-seg="diceCount">
-          ${[1, 2, 3, 4, 5, 6]
-            .map((n) => `<button type="button" data-v="${n}" class="${count === n ? "on" : ""}">${n}</button>`)
-            .join("")}
-        </div>
-      </div>
-      <p class="hint">一次擲出 ${count} 顆，每顆從題庫抽出一個項目${count > 1 && items.length >= count ? "，盡量不重複" : ""}。</p>`
-          : `<p class="hint">這次擲 ${count} 顆，每顆從題庫抽出一個項目${count > 1 && items.length >= count ? "，盡量不重複" : ""}。骰子數量由 D 設定。</p>`
-      }
-      <div class="dice-row" data-count="${count}">${Array.from({ length: count }, (_, i) => dieMarkup(i)).join("")}</div>
-      <div data-result></div>
-      ${actionsHtml(`<button type="button" class="btn btn-primary btn-block" data-act="roll">${lastEntry ? "再擲一次" : "擲骰"}</button>`, ui)}`;
-    const dice = [...root.querySelectorAll(".die")];
-    dice.forEach((die, i) => {
-      const shown = lastRolls[i] || ((i % 6) + 1);
-      die.style.transform = dieTransform(shown);
-    });
-    if (lastEntry) paintResult(root.querySelector("[data-result]"), lastEntry, ui);
-    bindChangePools(root, ui);
-    bindMode(false);
-    if (canConfigureGame(roleOf())) {
-      root.querySelectorAll("[data-seg=diceCount] button").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          if (rolling) return;
-          const next = clampDiceCount(btn.dataset.v);
-          if (next === count) return;
-          store.setGameSettings(game.id, { diceCount: next });
-          lastEntry = null;
-          lastRolls = [];
-          haptic(8);
-          paint();
+  const paintLiar = () => {
+    mountLiarDice(root, ui, game, {
+      store,
+      escapeHtml,
+      haptic,
+      delay,
+      modeBarHtml: () => modeSwitchHtml("liar"),
+      bindMode: (locked) => bindMode(locked),
+      stripHtml: (text) => prizeResultHtml(text, { actions: false }),
+      rollHands: () => ({ D: rollPips(5), mitive: rollPips(5) }),
+      poolNames: (ids) => poolNamesFromSettings(game.id, { poolIds: ids || [] }, store.getPools()),
+      pickPenalty: (ids) => {
+        const list = store.getItemsFromPools(ids || []);
+        if (!list.length) return "";
+        if (typeof window !== "undefined" && window.__GAME_HUB_TEST_PUNISH) return window.__GAME_HUB_TEST_PUNISH;
+        return weightedPick(list).text;
+      },
+      record: (text, poolIds) => {
+        const poolNames = poolNamesFromSettings(game.id, { poolIds: poolIds || [] }, store.getPools());
+        const entry = store.addHistory({
+          gameId: game.id,
+          gameName: game.name,
+          text,
+          poolNames,
+          poolLabel: formatPoolLabel(poolNames),
         });
-      });
-    }
-    const rollBtn = root.querySelector("[data-act=roll]");
-    rollBtn.addEventListener("click", () => {
-      if (rolling) return;
-      rolling = true;
-      rollBtn.disabled = true;
-      root.querySelectorAll("[data-seg=diceCount] button, [data-seg=diceMode] button").forEach((b) => {
-        b.disabled = true;
-      });
-      haptic(12);
-      const rolls = rollPips(count);
-      const picks = drawDiceItems(items, count);
-      animateDice(dice, rolls, () => {
-        haptic([16, 30, 22]);
-        lastRolls = rolls;
-        lastEntry = record(ui, game, formatDiceResult(picks));
-        rolling = false;
-        paint();
-      });
+        ui.onResult?.(entry);
+        return entry;
+      },
     });
   };
 
@@ -1333,7 +1276,7 @@ function mountDice(root, ui, game) {
 
   const paint = () => {
     if (duelStore.get().mode === "compare") paintCompare();
-    else paintDraw();
+    else paintLiar();
   };
 
   paint();
@@ -1595,6 +1538,41 @@ export function settingsFormHtml(gameId) {
     return `<p class="hint">${escapeHtml(game.name)}會把三欄結果組成一句任務。</p>${reels}`;
   }
 
+  if (gameId === "dice") {
+    const liar = sanitizeLiarSettings(settings.liar);
+    const [minLo, minHi] = LIAR_MIN_COUNT_RANGE;
+    return `
+      <h3 class="settings-h">骰鐘吹牛</h3>
+      <div class="duel-toggles liar-toggles">
+        <label class="check-row">
+          <input type="checkbox" data-liar-tog="wild" ${liar.wild ? "checked" : ""} />
+          <span class="grow"><strong>1 點當萬用</strong><small>算點數時，1 可以當成任何點數</small></span>
+        </label>
+        <label class="check-row${liar.wild ? "" : " is-locked"}">
+          <input type="checkbox" data-liar-tog="zhai" ${liar.zhai ? "checked" : ""} ${liar.wild ? "" : "disabled"} />
+          <span class="grow"><strong>喊過 1 就不再萬用（齋）</strong><small>只要有人喊過 1 點，這一局的 1 就不能再當萬用</small></span>
+        </label>
+      </div>
+      <div class="field">
+        <div class="field-label">開局至少喊幾個</div>
+        <div class="seg liar-min-seg" data-seg="liarMin">
+          ${Array.from({ length: minHi - minLo + 1 }, (_, i) => minLo + i)
+            .map((n) => `<button type="button" data-v="${n}" class="${liar.minCount === n ? "on" : ""}">${n}</button>`)
+            .join("")}
+        </div>
+      </div>
+      <div class="field">
+        <div class="field-label">輸家處罰題庫（不勾就沒有處罰）</div>
+        <div class="check-list">${poolChecks(liar.penaltyPoolIds || [], "liarPenalty")}</div>
+      </div>
+      <h3 class="settings-h">比大小</h3>
+      <div class="field">
+        <div class="field-label">輸家處罰題庫</div>
+        <div class="check-list">${poolChecks(settings.poolIds || [], "poolIds")}</div>
+      </div>
+      <p class="faint">要讓 mitive 用新的規則和處罰題庫，請到「主人模式」發布，再請對方按「更新題庫」。</p>`;
+  }
+
   let extra = "";
   if (gameId === "wheel") {
     const mode = sanitizeWheelMode(settings.mode);
@@ -1607,19 +1585,6 @@ export function settingsFormHtml(gameId) {
         </div>
       </div>
       <p class="faint">「轉完拿掉」時，轉到的項目會從轉盤上消失。這個設定和遊戲畫面最上面的開關是同一項。要讓 mitive 用新的模式，請到「主人模式」發布。</p>`;
-  }
-  if (gameId === "dice") {
-    const diceCount = clampDiceCount(settings.diceCount);
-    extra = `
-      <div class="field">
-        <div class="field-label">骰子數量</div>
-        <div class="seg dice-count-seg" data-seg="diceCount">
-          ${[1, 2, 3, 4, 5, 6]
-            .map((n) => `<button type="button" data-v="${n}" class="${diceCount === n ? "on" : ""}">${n} 顆</button>`)
-            .join("")}
-        </div>
-      </div>
-      <p class="faint">每顆骰子會從題庫抽出一個項目，和遊戲畫面裡的選擇是同一項設定。</p>`;
   }
   if (gameId === "grid") {
     const size = gridSizeOf(settings);
@@ -1644,6 +1609,14 @@ export function settingsFormHtml(gameId) {
 }
 
 export function bindSettingsExtras(sheet) {
+  const wild = sheet.querySelector("[data-liar-tog=wild]");
+  const zhai = sheet.querySelector("[data-liar-tog=zhai]");
+  if (wild && zhai) {
+    wild.addEventListener("change", () => {
+      zhai.disabled = !wild.checked;
+      zhai.closest(".check-row")?.classList.toggle("is-locked", !wild.checked);
+    });
+  }
   sheet.querySelectorAll(".seg").forEach((seg) => {
     seg.addEventListener("click", (event) => {
       const btn = event.target.closest("button");
@@ -1668,8 +1641,13 @@ export function readSettingsForm(gameId, sheet) {
     patch.mode = sanitizeWheelMode(sheet.querySelector("[data-seg=wheelMode] button.on")?.dataset.v);
   }
   if (gameId === "dice") {
-    const count = sheet.querySelector("[data-seg=diceCount] button.on")?.dataset.v;
-    patch.diceCount = clampDiceCount(count);
+    const current = sanitizeLiarSettings(settings.liar);
+    patch.liar = sanitizeLiarSettings({
+      wild: Boolean(sheet.querySelector("[data-liar-tog=wild]")?.checked),
+      zhai: Boolean(sheet.querySelector("[data-liar-tog=zhai]")?.checked),
+      minCount: Number(sheet.querySelector("[data-seg=liarMin] button.on")?.dataset.v) || current.minCount,
+      penaltyPoolIds: [...sheet.querySelectorAll('input[name="liarPenalty"]:checked')].map((el) => el.value),
+    });
   }
   if (gameId === "grid") {
     const picked = sheet.querySelector("[data-seg=gridSize] button.on")?.dataset.v;

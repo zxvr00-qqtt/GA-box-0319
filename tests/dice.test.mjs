@@ -1,48 +1,49 @@
-import { drawDiceItems, store, buildDefaultData } from "../js/store.js";
+import { store, buildDefaultData } from "../js/store.js";
+import { defaultLiarSettings } from "../js/liar-dice.js";
 
 function assert(cond, msg) {
   if (!cond) throw new Error(msg);
 }
 
-const items = [
-  { id: "a", text: "深蹲", weight: 1 },
-  { id: "b", text: "棒式", weight: 1 },
-  { id: "c", text: "臀橋", weight: 1 },
-  { id: "d", text: "弓步", weight: 1 },
-];
+// Defaults: 骰鐘吹牛 rules, no dice count / index mode left over.
+const defaults = buildDefaultData().gameSettings.dice;
+assert(!("diceCount" in defaults) && !("mode" in defaults), "defaults no longer carry the old 抽出項目 fields");
+assert(JSON.stringify(defaults.liar) === JSON.stringify(defaultLiarSettings()), "default liar rules");
+assert(defaults.liar.wild === true && defaults.liar.zhai === true && defaults.liar.minCount === 2, "1 wild, 齋 and min 2 are on by default");
+assert(defaults.liar.penaltyPoolIds.length === 0, "no loser penalty by default");
+assert(defaults.poolIds.join() === "exercise", "poolIds still feeds 比大小 penalties");
 
-assert(drawDiceItems([], 3).length === 0, "empty pool yields no picks");
-assert(drawDiceItems(items, 0).length === 1, "count below 1 still draws one");
-assert(drawDiceItems(items, 9).length === 6, "count above 6 is capped");
-
-const unique = drawDiceItems(items, 4, () => 0);
-assert(unique.length === 4, "draws requested count");
-const ids = unique.map((item) => item.id);
-assert(new Set(ids).size === 4, `avoids duplicates when pool is large enough: ${ids.join(",")}`);
-
-const seq = [0, 0, 0, 0, 0, 0];
-let i = 0;
-const alwaysFirst = () => {
-  const value = seq[i] ?? 0;
-  i += 1;
-  return value;
-};
-const partial = drawDiceItems(items, 3, alwaysFirst);
-assert(new Set(partial.map((item) => item.id)).size === 3, "weighted first-picks still unique");
-
-const short = drawDiceItems(items.slice(0, 2), 5, () => 0);
-assert(short.length === 5, "fills count even when pool is smaller");
-assert(short.every((item) => item.id === "a" || item.id === "b"), "repeats only after unique items are used");
-assert(new Set(short.slice(0, 2).map((item) => item.id)).size === 2, "first unique slots stay distinct");
-
+// Settings that were saved or published before this change migrate safely.
 store.resetToDefault();
-store.setGameSettings("dice", { diceCount: 4 });
-assert(store.getGameSettings("dice").diceCount === 4, "persists a count between 1 and 6");
-store.setGameSettings("dice", { diceCount: 9 });
-assert(store.getGameSettings("dice").diceCount === 6, "sanitizes counts above 6");
-store.setGameSettings("dice", { diceCount: 0 });
-assert(store.getGameSettings("dice").diceCount === 1, "sanitizes counts below 1");
+store.applyRemoteContent({
+  version: 5,
+  publishedAt: "2026-12-04T05:00:00+08:00",
+  pools: store.getPools(),
+  gameSettings: { dice: { poolIds: ["exercise", "task"], diceCount: 4, mode: "multiplier" } },
+});
+let dice = store.getGameSettings("dice");
+assert(dice.poolIds.join() === "exercise,task", "old published pools are kept");
+assert(!("diceCount" in dice) && !("mode" in dice), "old diceCount and mode are dropped");
+assert(dice.liar.minCount === 2 && dice.liar.wild && dice.liar.zhai, "old content gets default liar rules");
 
-assert(buildDefaultData().gameSettings.dice.diceCount === 1, "default remains 1");
+// Setting new rules, with bad values clamped.
+store.setGameSettings("dice", { liar: { wild: false, zhai: true, minCount: 9, penaltyPoolIds: ["penalty", "penalty", ""] } });
+dice = store.getGameSettings("dice");
+assert(dice.liar.wild === false && dice.liar.zhai === true, "toggles persist");
+assert(dice.liar.minCount === 5, "min opening count is capped at 5");
+assert(dice.liar.penaltyPoolIds.join() === "penalty", "penalty pool ids are de-duplicated and cleaned");
+store.setGameSettings("dice", { liar: { minCount: 0 } });
+assert(store.getGameSettings("dice").liar.minCount === 1, "min opening count is at least 1");
+assert(store.getGameSettings("dice").liar.wild === false, "a partial patch keeps the other rules");
+store.setGameSettings("dice", { liar: { minCount: "abc" } });
+assert(store.getGameSettings("dice").liar.minCount === 2, "an invalid count falls back to the default 2");
+store.setGameSettings("dice", { poolIds: ["task"] });
+assert(store.getGameSettings("dice").liar.penaltyPoolIds.join() === "penalty", "changing the 比大小 pools leaves the liar penalty pool alone");
+
+// Round trip through export/import keeps clean dice settings.
+store.resetToDefault();
+store.setGameSettings("dice", { liar: { minCount: 3 } });
+const exported = JSON.parse(store.exportJSON());
+assert(exported.gameSettings.dice.liar.minCount === 3 && !("diceCount" in exported.gameSettings.dice), "export carries only the new fields");
 
 console.log("dice tests ok");

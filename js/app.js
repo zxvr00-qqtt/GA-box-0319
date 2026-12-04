@@ -439,14 +439,12 @@ function renderHome() {
           <span class="game-icon">${iconSvg(game.id)}</span>
           <h3>${escapeHtml(game.name)}</h3>
           <p>${escapeHtml(game.desc)}</p>
-          <span class="tag">${escapeHtml(game.typeLabel)}</span>
         </button>`
       ).join("")}
       <button type="button" class="game-card" data-go="#/bets">
         <span class="game-icon">${iconSvg("bets")}</span>
         <h3>對賭${pendingBets > 0 && isOwnerRole(role) ? ` <span class="badge">待判定 ${pendingBets}</span>` : ""}</h3>
         <p>D 和 mitive 開賭約，寫條件、賭注與期限</p>
-        <span class="tag">第 3 類・賭約紀錄</span>
       </button>
     </section>
     ${
@@ -830,7 +828,6 @@ function renderGame(id) {
   const canSetup = canConfigureGame(getRole());
   setChrome({
     title: game.name,
-    subtitle: id === "grid" || id === "wheel" ? undefined : game.typeLabel,
     back: true,
     extraLabel: canSetup ? "遊戲設定" : undefined,
     onExtra: canSetup ? () => openSettings(id) : undefined,

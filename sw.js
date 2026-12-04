@@ -1,4 +1,4 @@
-const CACHE = "task-game-box-v18";
+const CACHE = "task-game-box-v19";
 const ASSETS = [
   "./",
   "./index.html",
@@ -12,6 +12,8 @@ const ASSETS = [
   "./js/bets.js",
   "./js/bets-ui.js",
   "./js/dice-duel.js",
+  "./js/liar-dice.js",
+  "./js/liar-ui.js",
   "./js/kuji.js",
   "./js/kuji-ui.js",
   "./js/wishes.js",

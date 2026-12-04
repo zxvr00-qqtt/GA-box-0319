@@ -7,13 +7,14 @@
 export const DUEL_STORAGE_KEY = "task-game-box-dice-duel-v1";
 
 export function defaultDuelSettings() {
-  return { mode: "draw", handRank: false, aceKill: false };
+  return { mode: "liar", handRank: false, aceKill: false };
 }
 
 export function sanitizeDuelSettings(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
   return {
-    mode: src.mode === "compare" ? "compare" : "draw",
+    // "draw" (抽出項目) was removed; any older saved value falls back to 骰鐘吹牛.
+    mode: src.mode === "compare" ? "compare" : "liar",
     handRank: Boolean(src.handRank),
     aceKill: Boolean(src.aceKill),
   };

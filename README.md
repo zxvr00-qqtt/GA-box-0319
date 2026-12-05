@@ -52,7 +52,22 @@ D 改完並同步到雲端後：
 - 訊息即時送達：每個對話一個 Cloudflare Durable Object（WebSocket，休眠模式），訊息存在 D1 的 `chat_messages`，往上滑可載入更早的訊息；已讀記在 `chat_reads`。
 - 新訊息提醒：在聊天畫面右上角的鈴鐺打開（預設關閉，每個人、每台裝置各自設定）。App 不在前景時，Worker 用 Web Push 通知「你有新訊息」，不會顯示內容；點通知直接打開聊天。
 - iPhone 需要 iOS 16.4 以上，而且要先用 Safari「分享 → 加入主畫面」，從主畫面打開 App 才能開通知。
-- VAPID 金鑰存在 Worker secret（`VAPID_PRIVATE_JWK`、`VAPID_PUBLIC`），訂閱存在 D1 的 `push_subs`。之後重新部署 Worker 不要再送 Durable Object 的 `v1` migration，也不要換 `TOKEN_KEY`（會讓大家都要重新登入）。
+- VAPID 金鑰存在 Worker secret（`VAPID_PRIVATE_JWK`、`VAPID_PUBLIC`），訂閱存在 D1 的 `push_subs`。
+- iPhone 鍵盤打開時，輸入列會貼著鍵盤（`js/chat-keyboard.js` 依 visualViewport 定位）；輸入框字級 16px，避免 iOS 自動放大。
+
+## 連線對戰（骰鐘吹牛、比大小）
+
+- 兩支手機對戰：D 對 GREACE、D 對 MARISA（GREACE 和 MARISA 不會互打）。從聊天輸入列左邊的 🎲，或骰子遊戲裡的「🎲 連線對戰」發起；邀請會變成聊天室裡的卡片，對方點「加入」再按接受。原本一支手機輪流玩的模式還在。
+- 伺服器說了算：每一對一個 `GameRoom` Durable Object（`worker/game.js`），由它擲骰、檢查輪到誰和喊法、判定輸贏。每支手機只收到自己的骰子，開之前收不到對方的。
+- 吹牛規則和處罰題庫照 D 給那位玩家的遊戲設定（1 點萬用、齋、開局最少個數、處罰題庫）；比大小用 D 的「牌型優先／1 豹通殺」，輸家從骰子的題庫抽處罰。結果會在聊天室留一行，例如「🎲 吹牛：D 輸了」。
+- 邀請 10 分鐘沒回應會失效；一局 30 分鐘沒人動作就結束。重新整理或斷線後再打開，會接著同一局。
+
+## 重新部署 Worker 要注意
+
+- 上傳的模組：`worker/index.js`、`worker/chat.js`、`worker/game.js`（把 `../js/` 的 import 改成 `./`），加上 `js/liar-dice.js`、`js/dice-duel.js`。
+- metadata 用 `keep_bindings: ['secret_text']` 保留所有 secret，綁定列出 `DB`（D1）、`CHAT`（ChatRoom）、`GAME`（GameRoom）。
+- Durable Object migration 已經做到 `v2`（v1 = ChatRoom，v2 = GameRoom），之後一般部署不要再帶 migrations；新增類別才用 `old_tag: 'v2'`。
+- 不要換 `TOKEN_KEY`（會讓大家都要重新登入）。
 
 ## 雲端（Cloudflare Worker + D1）
 

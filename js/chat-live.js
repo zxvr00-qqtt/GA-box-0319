@@ -7,7 +7,7 @@ import { chatSocketUrl } from "./chat-api.js";
 
 const PING_MS = 25 * 1000;
 
-export function createChatLive({ WebSocketImpl = globalThis.WebSocket, doc = globalThis.document, setTimeoutFn = setTimeout, clearTimeoutFn = clearTimeout, setIntervalFn = setInterval, clearIntervalFn = clearInterval } = {}) {
+export function createChatLive({ urlFor = chatSocketUrl, WebSocketImpl = globalThis.WebSocket, doc = globalThis.document, setTimeoutFn = setTimeout, clearTimeoutFn = clearTimeout, setIntervalFn = setInterval, clearIntervalFn = clearInterval } = {}) {
   const listeners = new Set();
   const sockets = new Map(); // convo -> { ws, ping, retry, attempts }
   let token = "";
@@ -39,7 +39,7 @@ export function createChatLive({ WebSocketImpl = globalThis.WebSocket, doc = glo
     const entry = prev || { attempts: 0 };
     let ws;
     try {
-      ws = new WebSocketImpl(chatSocketUrl(convo, token));
+      ws = new WebSocketImpl(urlFor(convo, token));
     } catch {
       return;
     }

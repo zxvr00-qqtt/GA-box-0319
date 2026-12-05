@@ -20,6 +20,8 @@ import {
 } from "./chat.js";
 import { listConvos, listMessages, sendMessage, markRead, pushTest } from "./chat-api.js";
 import { createChatLive } from "./chat-live.js";
+import { attachComposeToViewport } from "./chat-keyboard.js";
+import { parseChatGameText, DUEL_KIND_NAMES } from "./duel.js";
 import { getPushPref, enablePush, disablePush, isPushSupported, isIOS, isStandalone } from "./push.js";
 
 const CHAT_ICON = `<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
@@ -37,6 +39,7 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
   let openConvo = null;
   let renderToken = 0;
   let readTimer = 0;
+  let detachKeyboard = null;
 
   /* ---------- unread ---------- */
   function cachedUnread() {
@@ -295,8 +298,15 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
       : msg.pending
         ? `<span class="faint">傳送中…</span>`
         : `<span class="faint">${escapeHtml(formatChatTime(msg.createdAt))}</span>${msg.id === readId ? `<span class="chat-read">已讀</span>` : ""}`;
-    return `<li class="chat-msg ${mine ? "is-mine" : "is-theirs"}${msg.pending ? " is-pending" : ""}${msg.failed ? " is-failed" : ""}" data-id="${escapeHtml(msg.id)}">
-      <div class="chat-bubble">${escapeHtml(msg.text)}</div>
+    const game = parseChatGameText(msg.text);
+    const bubble =
+      game?.type === "invite"
+        ? `<div class="chat-bubble chat-card"><span class="chat-card-icon">🎲</span><span class="chat-card-text"><strong>${escapeHtml(mine ? "你發出對戰邀請" : `${nameOf(msg.sender)} 邀請你對戰`)}</strong><span>${escapeHtml(DUEL_KIND_NAMES[game.kind])}・兩支手機連線</span></span><button type="button" class="chat-card-btn" data-duel-go>${mine ? "查看" : "加入"}</button></div>`
+        : game?.type === "result"
+          ? `<div class="chat-bubble chat-game-line" data-duel-go role="button" tabindex="0">${escapeHtml(msg.text)}</div>`
+          : `<div class="chat-bubble">${escapeHtml(msg.text)}</div>`;
+    return `<li class="chat-msg ${mine ? "is-mine" : "is-theirs"}${game ? " is-game" : ""}${msg.pending ? " is-pending" : ""}${msg.failed ? " is-failed" : ""}" data-id="${escapeHtml(msg.id)}">
+      ${bubble}
       <div class="chat-meta">${state}</div>
     </li>`;
   }
@@ -322,6 +332,7 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
     const more = view.querySelector("[data-chat-more]");
     if (more) more.hidden = !thread.hasMore;
     list.querySelectorAll("[data-retry]").forEach((btn) => btn.addEventListener("click", () => resend(btn.dataset.retry)));
+    list.querySelectorAll("[data-duel-go]").forEach((el) => el.addEventListener("click", () => go(`/duel/${openConvo}`)));
     if (keepOffset != null) {
       const doc = document.scrollingElement || document.documentElement;
       doc.scrollTop = doc.scrollHeight - keepOffset;
@@ -446,6 +457,7 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
         <ul class="chat-thread" data-chat-thread></ul>
       </section>
       <form class="chat-compose" data-chat-compose>
+        <button type="button" class="chat-game-btn" data-chat-game aria-label="邀請對戰" title="邀請對戰">🎲</button>
         <textarea rows="1" maxlength="${MAX_CHAT_TEXT}" placeholder="輸入訊息" aria-label="輸入訊息"></textarea>
         <button type="submit" class="chat-send" aria-label="送出">送出</button>
       </form>`;
@@ -478,6 +490,15 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
       deliver(convo, msg);
     });
     view.querySelector("[data-chat-more]").addEventListener("click", loadOlder);
+    form.querySelector("[data-chat-game]").addEventListener("click", () => go(`/duel/${convo}`));
+    detachKeyboard?.();
+    detachKeyboard = attachComposeToViewport(form, {
+      onOpen: () => {
+        // Keyboard just opened: keep the newest messages right above the input.
+        toBottom();
+        window.setTimeout(toBottom, 120);
+      },
+    });
 
     paintThread();
     toBottom();
@@ -494,6 +515,8 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
   /** Called by the app on every route change so it knows whether a chat is on screen. */
   function leave() {
     openConvo = null;
+    detachKeyboard?.();
+    detachKeyboard = null;
     document.body.classList.remove("is-chat");
     const extra = document.getElementById("btn-extra");
     if (extra?.dataset.bell) {

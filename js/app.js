@@ -21,6 +21,7 @@ import { createKujiViews } from "./kuji-ui.js";
 import { KUJI_STATE_KEY, kujiStateStore } from "./kuji.js";
 import { createWishViews, wishBannerHtml } from "./wishes-ui.js";
 import { createChatViews } from "./chat-ui.js";
+import { createDuelViews } from "./duel-ui.js";
 import { chatIdentity } from "./chat.js";
 import { wishStore, wishCacheKey } from "./wishes.js";
 import { cloudListWishes } from "./cloud.js";
@@ -67,6 +68,7 @@ function parseRoute() {
   if (parts[0] === "kuji" && parts[1] === "setup") return { name: "kujiSetup" };
   if (parts[0] === "wishes") return { name: "wishes" };
   if (parts[0] === "chat") return parts[1] ? { name: "chatConvo", id: parts[1] } : { name: "chat" };
+  if (parts[0] === "duel") return parts[1] ? { name: "duelConvo", id: parts[1] } : { name: "duel" };
   if (parts[0] === "pools" && parts[1]) return { name: "pool", id: parts[1] };
   if (parts[0] === "pools") return { name: "pools" };
   if (parts[0] === "history") return { name: "history" };
@@ -630,6 +632,15 @@ const chatViews = createChatViews({
 });
 if (typeof window !== "undefined") window.__GAME_HUB_CHAT = chatViews;
 
+const duelViews = createDuelViews({
+  view,
+  setChrome,
+  go,
+  toast,
+  getIdentity: () => chatIdentity(getRole(), getUserId()),
+  getToken,
+});
+
 const kujiViews = createKujiViews({ view, setChrome, go, toast, getRole, scopeSwitchHtml: () => scopeSwitchHtml(), bindScopeSwitch: (root, rerender) => bindScopeSwitch(root, rerender) });
 const wishViews = createWishViews({
   view,
@@ -652,6 +663,7 @@ const wishViews = createWishViews({
 function logout() {
   loginState = { role: null, digits: "", error: "", busy: false };
   chatViews.stop();
+  duelViews.leave();
   clearRole();
   paintSyncStatus();
   applyScope();
@@ -1164,6 +1176,8 @@ function renderGame(id) {
 function render() {
   closeModal();
   chatViews.leave();
+  const nextRoute = parseRoute();
+  if (nextRoute.name !== "duelConvo") duelViews.leave();
   currentGameId = null;
   const role = getRole();
   document.body.classList.toggle("is-login", !role);
@@ -1193,6 +1207,8 @@ function render() {
   else if (route.name === "wishes") wishViews.renderWishes();
   else if (route.name === "chat") chatViews.renderChatIndex();
   else if (route.name === "chatConvo") chatViews.renderConversation(route.id);
+  else if (route.name === "duel") duelViews.renderDuelIndex();
+  else if (route.name === "duelConvo") duelViews.renderDuel(route.id);
   else renderHome();
   window.scrollTo(0, 0);
 }
@@ -1209,6 +1225,8 @@ backBtn.addEventListener("click", () => {
   else if (["betNew", "bet", "betStats", "betManage"].includes(route.name)) go("/bets", { replace: true });
   else if (route.name === "kujiSetup") go("/game/kuji", { replace: true });
   else if (route.name === "chatConvo" && isOwnerRole()) go("/chat", { replace: true });
+  else if (route.name === "duelConvo") go(`/chat/${route.id}`);
+  else if (route.name === "duel") go("/game/dice", { replace: true });
   else go("/", { replace: true });
 });
 

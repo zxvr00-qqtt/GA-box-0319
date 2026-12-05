@@ -1017,7 +1017,8 @@ function modeSwitchHtml(mode) {
   return `<div class="seg dice-mode-seg" data-seg="diceMode">
       <button type="button" data-v="liar" class="${mode === "liar" ? "on" : ""}">骰鐘吹牛</button>
       <button type="button" data-v="compare" class="${mode === "compare" ? "on" : ""}">比大小</button>
-    </div>`;
+    </div>
+    <button type="button" class="btn btn-ghost btn-block dice-online-btn" data-act="online-duel">🎲 連線對戰（兩支手機）</button>`;
 }
 
 function rollPips(count) {
@@ -1077,6 +1078,10 @@ function mountDice(root, ui, game) {
   };
 
   const bindMode = (locked) => {
+    root.querySelector("[data-act=online-duel]")?.addEventListener("click", () => {
+      haptic(8);
+      window.location.hash = "#/duel";
+    });
     root.querySelectorAll("[data-seg=diceMode] button").forEach((btn) => {
       btn.disabled = Boolean(locked || rolling);
       btn.addEventListener("click", () => {

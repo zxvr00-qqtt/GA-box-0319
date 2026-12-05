@@ -1,4 +1,4 @@
-const CACHE = "task-game-box-v27";
+const CACHE = "task-game-box-v28";
 const ASSETS = [
   "./",
   "./index.html",
@@ -28,6 +28,10 @@ const ASSETS = [
   "./js/chat-live.js",
   "./js/chat-ui.js",
   "./js/push.js",
+  "./js/chat-keyboard.js",
+  "./js/duel.js",
+  "./js/duel-api.js",
+  "./js/duel-ui.js",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
   "./icons/apple-touch-icon.png",

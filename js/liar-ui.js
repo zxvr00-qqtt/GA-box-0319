@@ -61,7 +61,7 @@ export function liarDieHtml(n, mark = "") {
   return `<span class="ldie${mark ? ` is-${mark}` : ""}" data-n="${n}" role="img" aria-label="${n} 點">${pips}</span>`;
 }
 
-function cupHtml({ lifted = false, shaking = false, small = false } = {}) {
+export function cupHtml({ lifted = false, shaking = false, small = false } = {}) {
   const cls = `liar-cup${lifted ? " is-lifted" : ""}${shaking ? " is-shaking" : ""}${small ? " is-small" : ""}`;
   return `<span class="${cls}" aria-hidden="true"><span class="liar-cup-label">骰鐘</span></span>`;
 }

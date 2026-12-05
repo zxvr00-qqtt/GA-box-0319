@@ -301,11 +301,21 @@ async function handleSend(request, env, h, identity, convo, ctx) {
   const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM chat_messages WHERE sender = ? AND created_at > ?").bind(identity, now - 60 * 1000).first();
   if (recent && recent.n >= SEND_LIMIT_PER_MIN) return h.json(request, { error: "訊息傳太快了，稍等一下。", retryAfter: 60 }, 429);
 
-  await env.DB.prepare("INSERT INTO chat_messages (id, convo, sender, text, created_at) VALUES (?, ?, ?, ?, ?)").bind(id, convo, identity, text, now).run();
-  await markRead(env, convo, identity, now);
-  const message = { id, convo, sender: identity, text, createdAt: now };
+  const { message, delivery } = await postChatMessage(env, ctx, { id, convo, sender: identity, text, now });
+  return h.json(request, { ok: true, message, ...(delivery ? { delivery } : {}) }, 201);
+}
 
-  const peer = peerOf(identity, convo);
+/**
+ * Store a message, mark it read for its sender, fan it out to the conversation's
+ * sockets and push the peer if they are not here. Also used by the dice games for
+ * their invite and result lines.
+ */
+export async function postChatMessage(env, ctx, { id, convo, sender, text, now = Date.now() }) {
+  const msgId = id || `m_${now.toString(36)}${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`;
+  await env.DB.prepare("INSERT INTO chat_messages (id, convo, sender, text, created_at) VALUES (?, ?, ?, ?, ?)").bind(msgId, convo, sender, text, now).run();
+  await markRead(env, convo, sender, now);
+  const message = { id: msgId, convo, sender, text, createdAt: now };
+  const peer = peerOf(sender, convo);
   const work = (async () => {
     const online = await notifyRoom(env, convo, { type: "message", message });
     let pushed = null;
@@ -315,7 +325,7 @@ async function handleSend(request, env, h, identity, convo, ctx) {
   let delivery = null;
   if (ctx?.waitUntil) ctx.waitUntil(work.catch(() => {}));
   else delivery = await work;
-  return h.json(request, { ok: true, message, ...(delivery ? { delivery } : {}) }, 201);
+  return { message, delivery };
 }
 
 async function handleRead(request, env, h, identity, convo) {

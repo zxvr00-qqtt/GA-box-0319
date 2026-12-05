@@ -15,7 +15,8 @@
  * DELETE /wishes/:id              D, or the player who made that wish
  * GET    /content                 legacy, public, frozen copy for app versions before v25
  *
- * Chat and Web Push routes (/chat/*, /push/*) live in chat.js; see the list there.
+ * Chat and Web Push routes (/chat/*, /push/*) live in chat.js; online dice games
+ * (/game/*) in game.js; see the lists there.
  *
  * Instead of a token, a request may carry the PIN in an X-Pin header; both are
  * verified here. Failed PINs are rate limited per IP and globally.
@@ -38,7 +39,9 @@ export const PLAYERS = Object.freeze({
 });
 
 import { handleChatRoutes } from "./chat.js";
+import { handleGameRoutes } from "./game.js";
 export { ChatRoom } from "./chat.js";
+export { GameRoom } from "./game.js";
 
 function originAllowed(origin) {
   return ALLOWED_ORIGINS.includes(origin) || LOCAL_ORIGIN.test(origin);
@@ -480,6 +483,8 @@ export default {
       if (wishId && method === "DELETE") return await handleWishDelete(request, env, wishId[1]);
       const chat = await handleChatRoutes(request, env, ctx, url, { json, readJsonBody, authenticate, verifyToken, originAllowed });
       if (chat) return chat;
+      const game = await handleGameRoutes(request, env, ctx, url, { json, readJsonBody, authenticate, verifyToken, originAllowed });
+      if (game) return game;
       return json(request, { error: "找不到。" }, 404);
     } catch (err) {
       return json(request, { error: "伺服器發生錯誤。" }, 500);

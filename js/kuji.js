@@ -412,9 +412,10 @@ function defaultStorage() {
 }
 
 export function createKujiStateStore(storage = defaultStorage()) {
+  let stateKey = KUJI_STATE_KEY;
   const readAll = () => {
     try {
-      const raw = storage.getItem(KUJI_STATE_KEY);
+      const raw = storage.getItem(stateKey);
       const parsed = raw ? JSON.parse(raw) : null;
       const boxes = plain(parsed?.boxes) ? parsed.boxes : {};
       const out = {};
@@ -430,10 +431,14 @@ export function createKujiStateStore(storage = defaultStorage()) {
       .slice(0, MAX_KEPT_BOXES);
     const kept = {};
     for (const id of ids) kept[id] = boxes[id];
-    storage.setItem(KUJI_STATE_KEY, JSON.stringify({ version: 1, boxes: kept }));
+    storage.setItem(stateKey, JSON.stringify({ version: 1, boxes: kept }));
     return kept;
   };
   return {
+    /** Draw progress is per device and per player: D switches key when switching player. */
+    setKey(key) {
+      stateKey = key || KUJI_STATE_KEY;
+    },
     /** The state for a box id; a box id that was never drawn from is simply empty. */
     get(boxId) {
       return readAll()[boxId] || emptyKujiState(boxId);

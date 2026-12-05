@@ -185,14 +185,24 @@ export function planContentUpdate({ role, remote, local, dirty, reason = "load" 
   return { action: "confirm", reason: "force-pull" };
 }
 
-export function workerContentUrl({ workerUrl = WORKER_URL, cacheBust = true } = {}) {
+export function workerContentUrl({ workerUrl = WORKER_URL, cacheBust = true, player } = {}) {
   const base = `${String(workerUrl).replace(/\/+$/, "")}/content`;
-  return cacheBust ? `${base}?t=${Date.now()}` : base;
+  const params = [];
+  if (player) params.push(`player=${encodeURIComponent(player)}`);
+  if (cacheBust) params.push(`t=${Date.now()}`);
+  return params.length ? `${base}?${params.join("&")}` : base;
 }
 
-/** The Worker is cross-origin: send no custom headers so the GET needs no CORS preflight. */
-async function fetchWorkerContent({ fetchImpl, workerUrl, cacheBust }) {
-  const response = await fetchImpl(workerContentUrl({ workerUrl, cacheBust }), { cache: "no-store" });
+/**
+ * Each player's content is read with the login token. Without a token there is
+ * nothing to read from the Worker, so the caller falls back to the static file.
+ */
+async function fetchWorkerContent({ fetchImpl, workerUrl, cacheBust, player, token }) {
+  if (!token) throw new Error("not signed in");
+  const response = await fetchImpl(workerContentUrl({ workerUrl, cacheBust, player }), {
+    cache: "no-store",
+    headers: { Authorization: `Bearer ${token}` },
+  });
   return readContentResponse(response);
 }
 
@@ -242,11 +252,13 @@ export async function fetchRemoteContent({
   href,
   workerUrl = WORKER_URL,
   useWorker,
+  player,
+  token,
 } = {}) {
   const wantWorker = useWorker === undefined ? url == null && Boolean(workerUrl) : Boolean(useWorker);
   if (wantWorker) {
     try {
-      return await fetchWorkerContent({ fetchImpl, workerUrl, cacheBust });
+      return await fetchWorkerContent({ fetchImpl, workerUrl, cacheBust, player, token });
     } catch {
       // fall through to the static copy
     }
@@ -254,23 +266,27 @@ export async function fetchRemoteContent({
   return fetchStaticContent({ fetchImpl, url, cacheBust, mirrorUrl, href });
 }
 
-/** D publishes: PUT to the Worker with the PIN. No GitHub token involved. */
+/** D publishes one player's content: PUT to the Worker with D's login token. */
 export async function publishToWorker({
+  token,
   pin,
+  player,
   pools,
   gameSettings,
   kuji,
   workerUrl = WORKER_URL,
   fetchImpl = fetch,
 } = {}) {
-  const cleanPin = String(pin ?? "").trim();
-  if (!/^\d{4}$/.test(cleanPin)) throw new Error("請輸入 D 的 4 位數 PIN。");
+  // `pin` is accepted as the name sync.js uses for "the credential"; it is the token.
+  const credential = String(token ?? pin ?? "").trim();
+  if (!credential) throw new Error("請先登入。");
+  if (!player) throw new Error("請先選擇要設定哪一位玩家。");
   let response;
   try {
-    response = await fetchImpl(`${String(workerUrl).replace(/\/+$/, "")}/content`, {
+    response = await fetchImpl(`${String(workerUrl).replace(/\/+$/, "")}/content?player=${encodeURIComponent(player)}`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pin: cleanPin, content: { pools, gameSettings, ...(kuji ? { kuji } : {}) } }),
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${credential}` },
+      body: JSON.stringify({ content: { pools, gameSettings, ...(kuji ? { kuji } : {}) } }),
     });
   } catch {
     throw new Error("連不上題庫伺服器，請檢查網路後再試。");
@@ -295,7 +311,8 @@ export async function publishToWorker({
 }
 
 export function explainPublishError(status, body) {
-  if (status === 401) return "PIN 不正確，沒有發布。";
+  if (status === 401) return "登入已失效，沒有同步。請重新輸入 PIN。";
+  if (status === 403) return "這個身份不能修改題庫。";
   if (status === 429) {
     const wait = Number(body?.retryAfter);
     const mins = Number.isFinite(wait) && wait > 0 ? Math.ceil(wait / 60) : null;

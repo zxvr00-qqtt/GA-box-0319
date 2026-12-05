@@ -1,5 +1,9 @@
 import { escapeHtml, haptic } from "./games.js";
 import { weightedPick } from "./store.js";
+import { mitiveSeatName } from "./auth.js";
+
+/** What the second seat is called on screen: the player D is dealing with. */
+const seatName = (who) => (who === "mitive" ? mitiveSeatName() : who);
 import {
   betStore,
   betStatus,
@@ -67,7 +71,7 @@ export function createBetViews(ctx) {
 
   /* ---------------- list ---------------- */
   function renderBetList() {
-    setChrome({ title: "對賭", subtitle: "D 與 mitive 的賭約", back: true });
+    setChrome({ title: "對賭", subtitle: `D 與 ${seatName("mitive")} 的賭約`, back: true });
     const role = getRole();
     const data = betStore.get();
     const now = Date.now();
@@ -152,12 +156,12 @@ export function createBetViews(ctx) {
         <div class="field-pair">
           <div class="field"><label for="bf-sided">D 押</label>
             <input id="bf-sided" type="text" maxlength="200" placeholder="例如：做得完" value="${val("sideD")}" /></div>
-          <div class="field"><label for="bf-sidem">mitive 押</label>
+          <div class="field"><label for="bf-sidem">${escapeHtml(seatName("mitive"))} 押</label>
             <input id="bf-sidem" type="text" maxlength="200" placeholder="例如：做不完" value="${val("sideM")}" /></div>
         </div>
         <div class="field"><label for="bf-win">贏的條件（D 贏）</label>
           <textarea id="bf-win" rows="2" maxlength="600" placeholder="怎樣算 D 贏">${val("winCondition")}</textarea></div>
-        <div class="field"><label for="bf-lose">輸的條件（D 輸，也就是 mitive 贏）</label>
+        <div class="field"><label for="bf-lose">輸的條件（D 輸，也就是 ${escapeHtml(seatName("mitive"))} 贏）</label>
           <textarea id="bf-lose" rows="2" maxlength="600" placeholder="怎樣算 D 輸">${val("loseCondition")}</textarea></div>
         <div class="field"><label for="bf-draw">平手條件</label>
           <textarea id="bf-draw" rows="2" maxlength="600" placeholder="例如：剛好達標，或雙方都沒做到">${val("drawCondition")}</textarea></div>
@@ -288,7 +292,7 @@ export function createBetViews(ctx) {
         <h2 class="bet-detail-title">${escapeHtml(bet.title)}</h2>
         ${origin ? `<button type="button" class="linkish bet-link" data-open="${escapeHtml(origin.id)}">接續自：${escapeHtml(origin.title)}</button>` : ""}
         <section class="bet-block">
-          ${row("D 押", bet.sideD)}${row("mitive 押", bet.sideM)}
+          ${row("D 押", bet.sideD)}${row(`${seatName("mitive")} 押`, bet.sideM)}
         </section>
         <section class="bet-block">
           ${row("贏的條件（D 贏）", bet.winCondition)}${row("輸的條件（D 輸）", bet.loseCondition)}
@@ -310,7 +314,7 @@ export function createBetViews(ctx) {
               ? isD
                 ? `<div class="settle-row" role="group" aria-label="判定結果">
                     <button type="button" class="btn btn-primary" data-settle="D">D 贏</button>
-                    <button type="button" class="btn btn-primary" data-settle="mitive">mitive 贏</button>
+                    <button type="button" class="btn btn-primary" data-settle="mitive">${escapeHtml(seatName("mitive"))} 贏</button>
                     <button type="button" class="btn" data-settle="draw">平手</button>
                   </div>`
                 : `<p class="bet-note">結果由 D 判定，這裡只能查看。</p>`
@@ -399,7 +403,7 @@ export function createBetViews(ctx) {
       if (actions) actions.hidden = true;
       if (box) {
         box.innerHTML = `<div class="dice-reveal"><div class="die-glyph" data-glyph>⚀</div>
-          <p>平手，擲骰決定：奇數 D 贏、偶數 mitive 贏</p></div>`;
+          <p>平手，擲骰決定：奇數 D 贏、偶數 ${escapeHtml(seatName("mitive"))} 贏</p></div>`;
         const glyph = box.querySelector("[data-glyph]");
         const end = Date.now() + (fast() ? 60 : 1100);
         while (Date.now() < end) {
@@ -459,7 +463,7 @@ export function createBetViews(ctx) {
              <p class="faint">離大處罰：已輸 ${s.lossesSinceReset} / ${stats.threshold} 場</p>`
           : `<p class="faint">大處罰未開啟</p>`;
       return `<section class="stat-card" data-stat="${escapeHtml(name)}">
-          <h3>${escapeHtml(name)}</h3>
+          <h3>${escapeHtml(seatName(name))}</h3>
           <div class="stat-line"><span class="stat-big win">${s.win}</span><span>勝</span>
             <span class="stat-big loss">${s.loss}</span><span>敗</span>
             <span class="stat-big">${s.draw}</span><span>平</span></div>

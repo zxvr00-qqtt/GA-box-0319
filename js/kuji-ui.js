@@ -460,6 +460,7 @@ export function createKujiViews(ctx) {
       const total = draft.tiers.reduce((n, t) => n + (t.enabled ? t.count : 0), 0);
       const on = draft.tiers.filter((t) => t.enabled && t.count > 0).length;
       view.innerHTML = `
+        ${ctx.scopeSwitchHtml ? ctx.scopeSwitchHtml() : ""}
         <p class="hint">選要用的賞級（A～L），設定每一級的張數和內容。<span data-total>共 ${total} 張、${on} 級。</span></p>
         <p class="faint">${
           progress < totalTickets(saved) || state.drawn.length
@@ -545,6 +546,7 @@ export function createKujiViews(ctx) {
           paint();
         });
       });
+      ctx.bindScopeSwitch?.(view, () => renderKujiSetup());
       view.querySelectorAll("[data-step]").forEach((btn) => {
         btn.addEventListener("click", () => {
           const input = btn.closest(".stepper").querySelector("[data-f=count]");

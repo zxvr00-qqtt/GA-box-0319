@@ -1,11 +1,20 @@
 /**
- * 許願池: free-text wishes kept in a separate localStorage key on each
- * device. Pool updates, JSON import, and logout never touch this key.
- * Everything here is DOM-free and testable; the shape is JSON-clean for a
- * later database.
+ * 許願池: free-text wishes. The source of truth is the Worker (D1), one list per
+ * player; this device keeps a cache of the list it is showing under its own
+ * localStorage key. The old on-device key (WISH_STORAGE_KEY) only remains so wishes
+ * made before the cloud list existed can be moved up once.
+ * Everything here is DOM-free and testable.
  */
 
+/** Wishes made before v25 lived only on the device under this key. */
 export const WISH_STORAGE_KEY = "task-game-box-wishes-v1";
+/** Cache of the cloud list, one key per player: task-game-box-wishes-v2:<player>. */
+export const WISH_CACHE_PREFIX = "task-game-box-wishes-v2";
+export const wishCacheKey = (scope) => `${WISH_CACHE_PREFIX}:${scope}`;
+const AUTHOR_NAMES = { D: "D", mitive: "mitive", greace: "GREACE", marisa: "MARISA" };
+export function authorLabel(role) {
+  return AUTHOR_NAMES[role] || String(role || "");
+}
 export const MAX_WISH_TEXT = 400;
 export const MAX_WISHES = 200;
 
@@ -19,7 +28,8 @@ function num(value, fallback = 0) {
 }
 
 function isRole(value) {
-  return value === "D" || value === "mitive";
+  // "mitive" is the author of wishes made before the two players were split.
+  return value === "D" || value === "mitive" || value === "greace" || value === "marisa";
 }
 
 export function makeWishId(random = Math.random, now = Date.now) {
@@ -140,7 +150,7 @@ export function formatWishShare(data) {
   for (const wish of wishes) {
     const status = wish.fulfilled ? "已實現" : "未實現";
     lines.push(wish.text);
-    lines.push(`${wish.role}・${formatWishTime(wish.createdAt)}・${status}`);
+    lines.push(`${authorLabel(wish.role)}・${formatWishTime(wish.createdAt)}・${status}`);
     lines.push("");
   }
   return lines.join("\n").trim();
@@ -169,10 +179,11 @@ function defaultStorage() {
   return defaultStorage._mem;
 }
 
-export function createWishStore(storage = defaultStorage()) {
+export function createWishStore(storage = defaultStorage(), { key = WISH_STORAGE_KEY } = {}) {
+  let storageKey = key;
   const read = () => {
     try {
-      const raw = storage.getItem(WISH_STORAGE_KEY);
+      const raw = storage.getItem(storageKey);
       return raw ? sanitizeWishData(JSON.parse(raw)) : emptyWishData();
     } catch {
       return emptyWishData();
@@ -180,12 +191,19 @@ export function createWishStore(storage = defaultStorage()) {
   };
   const write = (data) => {
     const clean = sanitizeWishData(data);
-    storage.setItem(WISH_STORAGE_KEY, JSON.stringify(clean));
+    storage.setItem(storageKey, JSON.stringify(clean));
     return clean;
   };
   return {
     get: read,
     save: write,
+    /** Point this store at another key (the cache for another player). */
+    setKey(next) {
+      storageKey = next || key;
+    },
+    getKey() {
+      return storageKey;
+    },
     add(body, opts) {
       const { data, wish } = addWish(read(), body, opts);
       write(data);
@@ -204,4 +222,7 @@ export function createWishStore(storage = defaultStorage()) {
   };
 }
 
-export const wishStore = createWishStore();
+/** Local cache of the cloud list for the player being shown. The app points it at the right key. */
+export const wishStore = createWishStore(undefined, { key: wishCacheKey("greace") });
+/** Wishes from before the cloud list, still sitting in this device's localStorage. */
+export const legacyWishStore = createWishStore();

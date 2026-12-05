@@ -1,6 +1,8 @@
 const ROLE_KEY = "task-game-box-session-role-v1";
 const USER_KEY = "task-game-box-session-user-v1";
-const PIN_SALT_PREFIX = "task-game-box-role";
+const TOKEN_KEY = "task-game-box-session-token-v1";
+const VIEW_SCOPE_KEY = "task-game-box-view-scope-v1";
+import { cloudLogin } from "./cloud.js";
 
 export const ROLES = Object.freeze({
   D: "D",
@@ -8,33 +10,15 @@ export const ROLES = Object.freeze({
 });
 
 /**
- * Each PIN maps to a user id and a role. Hashes are salted SHA-256;
- * plain PINs are not stored in source. Both mitive users currently share
- * the same role permissions and the same on-device data.
+ * The two players who log in under the "mitive" entrance. The PIN decides who:
+ * the Worker checks it, so no PIN or PIN hash lives in this repo.
  */
-export const USERS = Object.freeze([
-  {
-    id: "D",
-    role: "D",
-    pinHash: "a9e390443337594f9d372ab7bdf49017cff9415ade7b794a9718cec4df284c1c",
-  },
-  {
-    id: "mitive-1",
-    role: "mitive",
-    pinHash: "27dddabc91f15c3f1d018a9af96671ae3e712ca2015d00fe2a0a4fe5367f0b17",
-  },
-  {
-    id: "mitive-2",
-    role: "mitive",
-    pinHash: "2a8b24e2f262a5afc6833ffcf714685d64d718e2c390f2830d94223d32fcf53e",
-  },
+export const PLAYERS = Object.freeze([
+  { id: "greace", name: "GREACE" },
+  { id: "marisa", name: "MARISA" },
 ]);
 
-/** First hash for each role, kept for older callers and tests. */
-export const PIN_HASHES = Object.freeze({
-  D: USERS[0].pinHash,
-  mitive: USERS[1].pinHash,
-});
+export const PLAYER_IDS = Object.freeze(PLAYERS.map((player) => player.id));
 
 const OWNER_ROUTES = new Set(["owner", "pools", "pool", "data", "betManage", "kujiSetup"]);
 const MITIVE_ROUTES = new Set(["home", "game", "history", "bets", "bet", "betNew", "betStats", "wishes"]);
@@ -60,45 +44,20 @@ function getStorage() {
   return getStorage._mem;
 }
 
-function bytesToHex(buffer) {
-  return [...new Uint8Array(buffer)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
 export function isRole(value) {
   return value === ROLES.D || value === ROLES.mitive;
 }
 
-export function getUser(id) {
-  return USERS.find((user) => user.id === id) || null;
+export function isPlayerId(value) {
+  return PLAYER_IDS.includes(value);
 }
 
-export function usersForRole(role) {
-  return USERS.filter((user) => user.role === role);
+export function getPlayer(id) {
+  return PLAYERS.find((player) => player.id === id) || null;
 }
 
-export async function hashPin(role, pin) {
-  const text = `${PIN_SALT_PREFIX}:${role}:${pin}`;
-  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return bytesToHex(buf);
-}
-
-export async function verifyPin(role, pin, expectedHash) {
-  if (!isRole(role) && role !== "demo") return false;
-  if (!/^\d{4}$/.test(String(pin || ""))) return false;
-  if (!expectedHash) return false;
-  const actual = await hashPin(role, pin);
-  return actual === expectedHash;
-}
-
-export async function identifyUser(role, pin) {
-  if (!isRole(role)) return null;
-  if (!/^\d{4}$/.test(String(pin || ""))) return null;
-  const actual = await hashPin(role, pin);
-  return USERS.find((user) => user.role === role && user.pinHash === actual) || null;
-}
-
-export async function verifyRolePin(role, pin) {
-  return Boolean(await identifyUser(role, pin));
+export function playerName(id) {
+  return getPlayer(id)?.name || "";
 }
 
 export function getRole() {
@@ -110,12 +69,12 @@ export function getRole() {
   }
 }
 
+/** The signed-in player's id ("greace" / "marisa"), or null for D and for logged-out. */
 export function getUserId() {
-  const role = getRole();
-  if (!role) return null;
+  if (getRole() !== ROLES.mitive) return null;
   try {
-    const user = getUser(getStorage().getItem(USER_KEY));
-    return user && user.role === role ? user.id : null;
+    const id = getStorage().getItem(USER_KEY);
+    return isPlayerId(id) ? id : null;
   } catch {
     return null;
   }
@@ -129,8 +88,7 @@ export function getSession() {
 
 export function setSession(role, userId) {
   if (!isRole(role)) return getSession();
-  const user = getUser(userId);
-  const resolvedId = user && user.role === role ? user.id : null;
+  const resolvedId = role === ROLES.mitive && isPlayerId(userId) ? userId : null;
   getStorage().setItem(ROLE_KEY, role);
   if (resolvedId) getStorage().setItem(USER_KEY, resolvedId);
   else getStorage().removeItem(USER_KEY);
@@ -143,50 +101,76 @@ export function setRole(role, userId) {
   return role;
 }
 
-const PIN_SESSION_KEY = "task-game-box-owner-pin-session";
-
-function sessionStore() {
+/* The Worker's login token. It replaces the PIN for every later request. */
+export function getToken() {
   try {
-    if (typeof sessionStorage !== "undefined") return sessionStorage;
+    return getStorage().getItem(TOKEN_KEY) || "";
   } catch {
-    // private mode may throw
+    return "";
   }
-  if (!sessionStore._mem) sessionStore._mem = new Map();
-  const map = sessionStore._mem;
-  return {
-    getItem: (key) => (map.has(key) ? map.get(key) : null),
-    setItem: (key, value) => {
-      map.set(key, String(value));
-    },
-    removeItem: (key) => {
-      map.delete(key);
-    },
-  };
 }
 
-/** D's PIN lives only in this tab's sessionStorage, so publishing needs no extra prompt. */
-export function rememberOwnerPin(pin) {
-  if (/^\d{4}$/.test(String(pin))) sessionStore().setItem(PIN_SESSION_KEY, String(pin));
+export function setToken(token) {
+  if (token) getStorage().setItem(TOKEN_KEY, String(token));
 }
 
-export function getRememberedOwnerPin() {
-  return sessionStore().getItem(PIN_SESSION_KEY) || "";
+export function clearToken() {
+  getStorage().removeItem(TOKEN_KEY);
 }
 
-export function forgetOwnerPin() {
-  sessionStore().removeItem(PIN_SESSION_KEY);
+/** D chooses which player is being configured; it only matters while D is signed in. */
+export function getViewScope() {
+  try {
+    const id = getStorage().getItem(VIEW_SCOPE_KEY);
+    return isPlayerId(id) ? id : PLAYER_IDS[0];
+  } catch {
+    return PLAYER_IDS[0];
+  }
+}
+
+export function setViewScope(id) {
+  if (isPlayerId(id)) getStorage().setItem(VIEW_SCOPE_KEY, id);
+  return getViewScope();
+}
+
+/** Whose content, wishes and kuji this device is showing right now. */
+export function activeScope() {
+  const role = getRole();
+  if (role === ROLES.D) return getViewScope();
+  return getUserId() || PLAYER_IDS[0];
+}
+
+/** What the app shows where it used to say "mitive". */
+export function displayName(role = getRole()) {
+  if (role === ROLES.D) return "D";
+  if (role === ROLES.mitive) return playerName(getUserId()) || "mitive";
+  return "";
+}
+
+/** Name for the second seat in two-person games: the signed-in player, or the one D is configuring. */
+export function mitiveSeatName() {
+  return playerName(activeScope()) || "mitive";
 }
 
 export function clearRole() {
   getStorage().removeItem(ROLE_KEY);
   getStorage().removeItem(USER_KEY);
-  forgetOwnerPin();
+  clearToken();
 }
 
-export async function login(role, pin) {
-  const user = await identifyUser(role, pin);
-  if (!user) return null;
-  return setSession(user.role, user.id);
+/**
+ * Sign in through the Worker. Returns { role, userId, name } on success, null when
+ * the PIN is wrong; throws when the Worker is unreachable or the IP is locked out.
+ */
+export async function login(role, pin, opts = {}) {
+  if (!isRole(role)) return null;
+  if (!/^\d{4}$/.test(String(pin || ""))) return null;
+  const result = await cloudLogin(role, pin, opts);
+  if (!result) return null;
+  if (result.role !== role) return null;
+  const session = setSession(result.role, result.player);
+  setToken(result.token);
+  return { ...session, name: displayName(session.role) };
 }
 
 export function isOwnerRole(role = getRole()) {
@@ -201,4 +185,4 @@ export function canAccessRoute(route, role = getRole()) {
   return MITIVE_ROUTES.has(name) || name === "home";
 }
 
-export { ROLE_KEY, USER_KEY, PIN_SALT_PREFIX };
+export { ROLE_KEY, USER_KEY, TOKEN_KEY, VIEW_SCOPE_KEY };

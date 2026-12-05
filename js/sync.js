@@ -18,6 +18,7 @@ export function createContentSync({
   store,
   isOwnerRole,
   getPin,
+  getPlayer,
   rememberPin,
   forgetPin,
   askPin,
@@ -71,11 +72,12 @@ export function createContentSync({
   }
 
   async function readPin() {
+    // The "pin" is whatever credential the app holds: D's login token.
     let pin = String(getPin?.() || "").trim();
-    if (/^\d{4}$/.test(pin)) return pin;
+    if (pin) return pin;
     const entered = await askPin?.();
     pin = String(entered || "").trim();
-    if (!/^\d{4}$/.test(pin)) return "";
+    if (!pin) return "";
     rememberPin?.(pin);
     return pin;
   }
@@ -100,29 +102,32 @@ export function createContentSync({
         return;
       }
       holdForPin = false;
+      // Which player's content this save belongs to is fixed for the whole flush.
+      const player = getPlayer?.() || null;
 
       let remote = null;
       try {
-        remote = await fetchRemote();
+        remote = await fetchRemote({ player, pin });
       } catch {
         remote = null;
       }
       const local = store.getContentMeta();
       if (remote && isNewerRemote(remote, local)) {
-        const already = overwriteAllowedFor != null && Number(overwriteAllowedFor) === Number(remote.version);
+        const already = overwriteAllowedFor === `${player}:${remote.version}`;
         if (!already) {
           const ok = await askOverwrite(remote);
           if (!ok) {
             setState("error", "線上有較新版本，尚未覆蓋");
             return;
           }
-          overwriteAllowedFor = remote.version;
+          overwriteAllowedFor = `${player}:${remote.version}`;
         }
       }
 
       const sent = store.contentFingerprint();
       const result = await publish({
         pin,
+        player,
         pools: store.getPools(),
         gameSettings: store.get().gameSettings,
         kuji: store.getKujiConfig(),
@@ -141,7 +146,7 @@ export function createContentSync({
       if (err && err.status === 401) {
         forgetPin?.();
         holdForPin = true;
-        setState("pin", "PIN 不正確");
+        setState("pin", "登入已失效，點此輸入 PIN");
         return;
       }
       setState("error", err?.message || "同步失敗");
@@ -158,7 +163,7 @@ export function createContentSync({
 
   function requestSync({ immediate = false } = {}) {
     if (!isOwnerRole?.()) return;
-    if (holdForPin && !immediate && !/^\d{4}$/.test(String(getPin?.() || ""))) {
+    if (holdForPin && !immediate && !String(getPin?.() || "")) {
       return;
     }
     if (inFlight) {
@@ -184,8 +189,16 @@ export function createContentSync({
     }, debounceMs);
   }
 
+  /** Resolves once no PUT is running; used before switching to another player. */
+  async function whenSettled() {
+    for (let i = 0; i < 200 && inFlight; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+
   return {
     requestSync,
+    whenSettled,
     getState,
     subscribe,
     /** Test hook: run any pending debounce now. */

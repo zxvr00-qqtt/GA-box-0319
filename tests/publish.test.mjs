@@ -298,10 +298,25 @@ const fromWorker = await fetchRemoteContent({
     return String(u).startsWith(WORKER_URL) ? jsonRes(200, workerDoc) : jsonRes(200, staticDoc);
   },
   href: "https://zxvr00-qqtt.github.io/GA-box-0319/",
+  player: "marisa",
+  token: "tok-123",
 });
 assert(fromWorker.version === 7, "Worker content is preferred");
-assert(seenUrls.length === 1 && seenUrls[0][0].startsWith(`${WORKER_URL}/content?t=`), "only the Worker is asked when it answers");
-assert(seenUrls[0][1].cache === "no-store" && !seenUrls[0][1].headers, "Worker GET sends no custom headers (no CORS preflight)");
+assert(seenUrls.length === 1 && seenUrls[0][0].startsWith(`${WORKER_URL}/content?player=marisa&t=`), "only the Worker is asked, for that player");
+assert(seenUrls[0][1].cache === "no-store" && seenUrls[0][1].headers.Authorization === "Bearer tok-123", "Worker GET carries the login token");
+
+// no token (not signed in) -> never asks the Worker, reads the static copy
+const noTokenCalls = [];
+const noToken = await fetchRemoteContent({
+  fetchImpl: async (u) => {
+    noTokenCalls.push(String(u));
+    return jsonRes(200, staticDoc);
+  },
+  href: "http://localhost/",
+  mirrorUrl: null,
+  player: "greace",
+});
+assert(noToken.version === 3 && !noTokenCalls.some((u) => u.startsWith(WORKER_URL)), "without a token the static content.json is used");
 
 const fellBack = await fetchRemoteContent({
   fetchImpl: async (u) => {
@@ -310,20 +325,26 @@ const fellBack = await fetchRemoteContent({
   },
   href: "http://localhost/",
   mirrorUrl: null,
+  player: "greace",
+  token: "t",
 });
 assert(fellBack.version === 3, "falls back to content.json when the Worker is unreachable");
 const fellBack2 = await fetchRemoteContent({
   fetchImpl: async (u) => (String(u).startsWith(WORKER_URL) ? jsonRes(500, { error: "x" }) : jsonRes(200, staticDoc)),
   href: "http://localhost/",
   mirrorUrl: null,
+  player: "greace",
+  token: "t",
 });
 assert(fellBack2.version === 3, "falls back to content.json on a Worker error");
 assert(workerContentUrl({ cacheBust: false }) === `${WORKER_URL}/content`, "workerContentUrl");
+assert(workerContentUrl({ cacheBust: false, player: "greace" }) === `${WORKER_URL}/content?player=greace`, "workerContentUrl per player");
 
 // publishing goes to the Worker with the PIN; the Worker decides version and time
 let putCall = null;
 const workerPublished = await publishToWorker({
-  pin: "0000",
+  token: "tok-d",
+  player: "greace",
   pools: [{ id: "p", name: "P", items: [] }],
   gameSettings: { a: 1 },
   fetchImpl: async (u, init) => {
@@ -332,34 +353,44 @@ const workerPublished = await publishToWorker({
   },
 });
 const sent = JSON.parse(putCall.init.body);
-assert(putCall.u === `${WORKER_URL}/content` && putCall.init.method === "PUT", "publish is a PUT /content");
-assert(sent.pin === "0000" && sent.content.pools[0].id === "p" && sent.content.gameSettings.a === 1, "publish sends pin and content");
+assert(putCall.u === `${WORKER_URL}/content?player=greace` && putCall.init.method === "PUT", "publish is a PUT /content for one player");
+assert(putCall.init.headers.Authorization === "Bearer tok-d" && !("pin" in sent), "publish sends the token, never a PIN");
+assert(sent.content.pools[0].id === "p" && sent.content.gameSettings.a === 1, "publish sends the content");
 assert(!("version" in sent) && !("version" in sent.content), "client does not choose the version");
 assert(workerPublished.version === 8 && workerPublished.payload.version === 8 && workerPublished.publishedAt.endsWith("+08:00"), "publish returns the server version");
 
 async function publishFails(status, body) {
   try {
-    await publishToWorker({ pin: "0000", pools: [], gameSettings: {}, fetchImpl: async () => jsonRes(status, body) });
+    await publishToWorker({ token: "t", player: "greace", pools: [], gameSettings: {}, fetchImpl: async () => jsonRes(status, body) });
   } catch (err) {
     return err;
   }
   return null;
 }
 const e401 = await publishFails(401, { error: "bad pin" });
-assert(e401 && e401.status === 401 && e401.message.includes("PIN"), "wrong PIN is reported");
+assert(e401 && e401.status === 401 && e401.message.includes("登入已失效"), "an expired login is reported");
+const e403 = await publishFails(403, { error: "no" });
+assert(e403 && e403.status === 403, "a forbidden write is reported");
 const e429 = await publishFails(429, { error: "locked", retryAfter: 600 });
 assert(e429 && e429.status === 429 && e429.message.includes("10"), "lockout shows minutes");
 assert(explainPublishError(500, null).includes("500"), "other errors show the status");
 let noPin = null;
 try {
-  await publishToWorker({ pin: "", pools: [], gameSettings: {}, fetchImpl: async () => jsonRes(200, {}) });
+  await publishToWorker({ token: "", player: "greace", pools: [], gameSettings: {}, fetchImpl: async () => jsonRes(200, {}) });
 } catch (err) {
   noPin = err;
 }
-assert(noPin && noPin.message.includes("PIN"), "publishing without a PIN is refused locally");
+assert(noPin && noPin.message.includes("登入"), "publishing without a login is refused locally");
+let noPlayer = null;
+try {
+  await publishToWorker({ token: "t", pools: [], gameSettings: {}, fetchImpl: async () => jsonRes(200, {}) });
+} catch (err) {
+  noPlayer = err;
+}
+assert(noPlayer && noPlayer.message.includes("玩家"), "publishing without a player is refused locally");
 let offline = null;
 try {
-  await publishToWorker({ pin: "0000", pools: [], gameSettings: {}, fetchImpl: async () => { throw new TypeError("x"); } });
+  await publishToWorker({ token: "t", player: "greace", pools: [], gameSettings: {}, fetchImpl: async () => { throw new TypeError("x"); } });
 } catch (err) {
   offline = err;
 }
@@ -367,7 +398,7 @@ assert(offline && offline.message.includes("連不上"), "offline publish is exp
 assert(successMessage({ version: 8, publishedAt: "2026-12-05T21:00:00+08:00" }).includes("已經生效"), "success message says it is live");
 
 const swSource = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
-assert(swSource.includes('const CACHE = "task-game-box-v24"'), "SW cache is v24");
+assert(swSource.includes('const CACHE = "task-game-box-v25"'), "SW cache is v25");
 assert(!swSource.includes("./content.json") || !/const ASSETS = \[[^\]]*content\.json/.test(swSource), "content.json is not precached");
 assert(!/ASSETS = \[[\s\S]*content\.json[\s\S]*\]/.test(swSource.split("function")[0]), "content.json not in ASSETS");
 assert(swSource.includes('samePath(request.url, "./content.json")'), "SW special-cases content.json");

@@ -1,20 +1,28 @@
 import { store, formatTaipei, formatResultCopy, onPublishedContentChange } from "./store.js";
 import {
   getRole,
-  setRole,
   clearRole,
-  identifyUser,
+  login,
   isOwnerRole,
   canAccessRoute,
-  rememberOwnerPin,
-  getRememberedOwnerPin,
-  forgetOwnerPin,
+  getToken,
+  setToken,
+  clearToken,
+  getUserId,
+  activeScope,
+  setViewScope,
+  displayName,
+  playerName,
+  PLAYERS,
 } from "./auth.js";
 import { createBetViews } from "./bets-ui.js";
 import { betStore, countPending } from "./bets.js";
 import { createKujiViews } from "./kuji-ui.js";
+import { KUJI_STATE_KEY, kujiStateStore } from "./kuji.js";
 import { createWishViews, wishBannerHtml } from "./wishes-ui.js";
-import { wishStore } from "./wishes.js";
+import { wishStore, wishCacheKey } from "./wishes.js";
+import { cloudListWishes } from "./cloud.js";
+import { migrateLegacyWishes, legacyWishesPending } from "./wish-sync.js";
 import {
   fetchRemoteContent,
   isNewerRemote,
@@ -156,11 +164,19 @@ function confirmUnpublishedOverwrite(payload) {
   });
 }
 
-async function checkRemoteContent({ silent = true } = {}) {
-  if (checkingRemote) return checkingRemote;
+/** Per-player content is only served to a signed-in device; the token and player go with every read. */
+function remoteOptions() {
+  return { cacheBust: true, player: activeScope(), token: getToken() };
+}
+
+async function checkRemoteContent({ silent = true, force = false } = {}) {
+  if (checkingRemote) {
+    if (!force) return checkingRemote;
+    await checkingRemote;
+  }
   const run = (async () => {
     try {
-      remoteInfo = await fetchRemoteContent({ cacheBust: true });
+      remoteInfo = await fetchRemoteContent(remoteOptions());
       maybeApplyRemote(remoteInfo, "load");
       updateContentBadge();
       if (isOwnerRole() && store.hasUnpublishedChanges() === true) contentSync.requestSync();
@@ -207,7 +223,7 @@ async function handleUpdateContent() {
   if (checkingRemote) await checkingRemote;
   let payload;
   try {
-    payload = await fetchRemoteContent({ cacheBust: true });
+    payload = await fetchRemoteContent(remoteOptions());
     remoteInfo = payload;
     updateContentBadge();
   } catch (err) {
@@ -291,18 +307,20 @@ function confirm({ title, body, ok = "確定", danger = false, onOk, onCancel, h
   modalRoot.querySelector("[data-ok]").addEventListener("click", () => finish(true));
 }
 
+/** The login expired (or the Worker rejected it): ask D for the PIN again and sign in; resolves to the new token. */
 function askOwnerPin() {
   return new Promise((resolve) => {
     modalRoot.innerHTML = `
     <div class="backdrop" data-close></div>
     <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
-      <h2 id="dlg-title">輸入 D 的 PIN</h2>
-      <p>重新整理後需要再輸入一次，才會把這次的修改同步到雲端。</p>
+      <h2 id="dlg-title">重新輸入 D 的 PIN</h2>
+      <p>登入已失效，需要再輸入一次 PIN，才會把這次的修改同步到雲端。</p>
       <form>
         <div class="field">
           <label for="sync-pin">4 位數 PIN</label>
           <input id="sync-pin" type="password" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="4 位數" />
         </div>
+        <p class="pin-error" data-sync-pin-error></p>
         <div class="stack">
           <button type="submit" class="btn btn-primary btn-block">繼續同步</button>
           <button type="button" class="btn btn-ghost btn-block" data-close>取消</button>
@@ -310,19 +328,32 @@ function askOwnerPin() {
       </form>
     </div>`;
     const input = modalRoot.querySelector("#sync-pin");
+    const errorEl = modalRoot.querySelector("[data-sync-pin-error]");
     const done = (value) => {
       closeModal();
       resolve(value);
     };
     modalRoot.querySelectorAll("[data-close]").forEach((el) => el.addEventListener("click", () => done(null)));
-    modalRoot.querySelector("form").addEventListener("submit", (event) => {
+    modalRoot.querySelector("form").addEventListener("submit", async (event) => {
       event.preventDefault();
       const pin = input.value.trim();
       if (!/^\d{4}$/.test(pin)) {
         input.focus();
         return;
       }
-      done(pin);
+      errorEl.textContent = "";
+      try {
+        const result = await login("D", pin);
+        if (!result) {
+          errorEl.textContent = "PIN 不正確，請再試一次";
+          input.value = "";
+          input.focus();
+          return;
+        }
+        done(getToken());
+      } catch (err) {
+        errorEl.textContent = err?.message || "登入失敗";
+      }
     });
     input.focus();
   });
@@ -344,13 +375,15 @@ function askOverwriteRemote(remote) {
 const contentSync = createContentSync({
   store,
   isOwnerRole,
-  getPin: getRememberedOwnerPin,
-  rememberPin: rememberOwnerPin,
-  forgetPin: forgetOwnerPin,
+  // The credential is D's login token; a rejected one is dropped and D signs in again.
+  getPin: getToken,
+  rememberPin: setToken,
+  forgetPin: clearToken,
   askPin: askOwnerPin,
   askOverwrite: askOverwriteRemote,
-  fetchRemote: () => fetchRemoteContent({ cacheBust: true }),
-  publish: publishToWorker,
+  getPlayer: () => store.getScope(),
+  fetchRemote: ({ player, pin }) => fetchRemoteContent({ cacheBust: true, player, token: pin }),
+  publish: ({ pin, player, ...content }) => publishToWorker({ token: pin, player, ...content }),
   onPublished: (result) => {
     remoteInfo = result.payload;
     updateContentBadge();
@@ -393,9 +426,9 @@ function paintSyncStatus() {
 let pinNoticeShown = false;
 contentSync.subscribe((state) => {
   paintSyncStatus();
-  if (state.status === "pin" && state.message === "PIN 不正確" && !pinNoticeShown) {
+  if (state.status === "pin" && !pinNoticeShown) {
     pinNoticeShown = true;
-    notice({ title: "PIN 不正確", body: "PIN 不正確，沒有同步。本機的修改還在，更正 PIN 後再點頂部重試。" });
+    notice({ title: "登入已失效", body: "沒有同步。本機的修改還在，點頂部的提示重新輸入 PIN 後就會同步。" });
   }
   if (state.status === "synced") pinNoticeShown = false;
 });
@@ -413,6 +446,7 @@ function openSettings(gameId) {
     <div class="sheet" role="dialog" aria-modal="true">
       <div class="sheet-handle"></div>
       <h2>遊戲設定</h2>
+      ${scopeSwitchHtml()}
       <form id="settings-form">${settingsFormHtml(gameId)}</form>
       <div class="stack">
         <button type="button" class="btn btn-primary btn-block" data-save>儲存設定</button>
@@ -421,6 +455,7 @@ function openSettings(gameId) {
     </div>`;
   const sheet = modalRoot.querySelector(".sheet");
   bindSettingsExtras(sheet);
+  bindScopeSwitch(sheet, () => openSettings(gameId));
   modalRoot.querySelectorAll("[data-close]").forEach((el) => el.addEventListener("click", closeModal));
   modalRoot.querySelector("[data-save]").addEventListener("click", () => {
     const patch = readSettingsForm(gameId, sheet);
@@ -455,6 +490,111 @@ function setChrome(opts) {
 }
 
 
+/* ---- Which player's content is on screen --------------------------------------------
+ * A player always sees their own; D picks one with the switch and every page, game and
+ * the auto-sync follow that choice. */
+function applyScope() {
+  const scope = activeScope();
+  store.setScope(scope);
+  wishStore.setKey(wishCacheKey(scope));
+  kujiStateStore.setKey(scope === "greace" ? KUJI_STATE_KEY : `${KUJI_STATE_KEY}:${scope}`);
+  return scope;
+}
+
+function scopeSwitchHtml() {
+  if (!isOwnerRole()) return "";
+  const current = store.getScope();
+  return `<div class="scope-switch" data-scope-switch role="group" aria-label="設定對象">
+    <span class="scope-switch-label">設定對象</span>
+    <div class="seg">${PLAYERS.map(
+      (player) =>
+        `<button type="button" data-scope="${player.id}" class="${player.id === current ? "on" : ""}" aria-pressed="${
+          player.id === current
+        }">${escapeHtml(player.name)}</button>`
+    ).join("")}</div>
+  </div>`;
+}
+
+let switching = false;
+async function switchScope(next) {
+  if (!isOwnerRole() || switching || next === store.getScope()) return false;
+  switching = true;
+  try {
+    // Push what is pending for the current player first, so nothing lands on the wrong list.
+    if (store.hasUnpublishedChanges() === true) {
+      contentSync.requestSync({ immediate: true });
+      await contentSync.whenSettled();
+    }
+    setViewScope(next);
+    applyScope();
+    remoteInfo = null;
+    await checkRemoteContent({ silent: true, force: true });
+    void refreshWishes();
+    return true;
+  } finally {
+    switching = false;
+  }
+}
+
+function bindScopeSwitch(root, rerender) {
+  root.querySelectorAll("[data-scope-switch] [data-scope]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (btn.dataset.scope === store.getScope()) return;
+      haptic(8);
+      await switchScope(btn.dataset.scope);
+      rerender();
+    });
+  });
+}
+
+/** Wishes written on a player's phone before the cloud list move up to that player's own list (once). */
+let migrating = null;
+function migrateLegacyForPlayer() {
+  const token = getToken();
+  if (isOwnerRole() || !token || legacyWishesPending() === 0) return Promise.resolve();
+  if (!migrating) {
+    migrating = migrateLegacyWishes({ token })
+      .then((result) => {
+        if (result.done && result.moved > 0) toast(`已把 ${result.moved} 則舊願望放進你的許願池`, 2400);
+      })
+      .catch(() => {})
+      .finally(() => {
+        migrating = null;
+      });
+  }
+  return migrating;
+}
+
+/** Pull this scope's wishes from the Worker into the cache, then refresh the home banner. */
+async function refreshWishes() {
+  const token = getToken();
+  if (!token || !getRole()) return;
+  const scope = store.getScope();
+  try {
+    await migrateLegacyForPlayer();
+    const data = await cloudListWishes({ token, player: isOwnerRole() ? scope : undefined });
+    if (scope !== store.getScope()) return;
+    wishStore.save({ wishes: data?.wishes || [] });
+    updateWishBanner();
+  } catch (err) {
+    if (err?.status === 401) {
+      // The token is no good any more (PIN rotated or expired): back to the login screen.
+      clearRole();
+      render();
+    }
+  }
+}
+
+function updateWishBanner() {
+  const banner = view.querySelector(".wish-banner");
+  if (!banner) return;
+  const holder = document.createElement("div");
+  holder.innerHTML = wishBannerHtml(wishStore.get());
+  const next = holder.firstElementChild;
+  banner.replaceWith(next);
+  next.addEventListener("click", () => go(next.dataset.go));
+}
+
 const betViews = createBetViews({
   view,
   setChrome,
@@ -468,18 +608,35 @@ const betViews = createBetViews({
   poolStore: store,
 });
 
-const kujiViews = createKujiViews({ view, setChrome, go, toast, getRole });
-const wishViews = createWishViews({ view, setChrome, go, toast, confirm, getRole, copyText });
+const kujiViews = createKujiViews({ view, setChrome, go, toast, getRole, scopeSwitchHtml: () => scopeSwitchHtml(), bindScopeSwitch: (root, rerender) => bindScopeSwitch(root, rerender) });
+const wishViews = createWishViews({
+  view,
+  setChrome,
+  go,
+  toast,
+  confirm,
+  getRole,
+  copyText,
+  getToken,
+  getUserId,
+  getScope: () => store.getScope(),
+  scopeSwitchHtml,
+  bindScopeSwitch,
+  scopeName: (id) => playerName(id) || String(id),
+  onWishesChanged: updateWishBanner,
+  beforeRefresh: migrateLegacyForPlayer,
+});
 
 function logout() {
   loginState = { role: null, digits: "", error: "", busy: false };
   clearRole();
   paintSyncStatus();
+  applyScope();
   go("/", { replace: true });
 }
 
 function roleCaption(role) {
-  return role === "D" ? "主人，可編輯題庫，儲存後會自動同步" : "可玩遊戲、更新題庫與查看紀錄";
+  return role === "D" ? "主人，可編輯題庫，儲存後會自動同步" : "可玩遊戲、更新題庫、許願與查看紀錄";
 }
 
 function renderLogin() {
@@ -549,25 +706,33 @@ function renderLogin() {
   const submitPin = async () => {
     if (loginState.busy || loginState.digits.length !== 4) return;
     setBusy(true);
-    const user = await identifyUser(loginState.role, loginState.digits);
+    let user = null;
+    let failure = "";
+    try {
+      user = await login(loginState.role, loginState.digits);
+    } catch (err) {
+      // Offline, or this network is locked out after too many wrong PINs.
+      failure = err?.message || "登入失敗，請稍後再試";
+    }
     if (!user) {
       haptic([12, 40, 18]);
       loginState.digits = "";
-      loginState.error = "PIN 不正確，請再試一次";
+      loginState.error = failure || "PIN 不正確，請再試一次";
       loginState.busy = false;
       renderLogin();
       return;
     }
     haptic(16);
-    const loginPinDigits = loginState.digits;
     loginState = { role: null, digits: "", error: "", busy: false };
-    setRole(user.role, user.id);
-    if (user.role === "D") rememberOwnerPin(loginPinDigits);
+    // Everything below belongs to whoever just signed in: their content, wishes and kuji progress.
+    applyScope();
+    remoteInfo = null;
     paintSyncStatus();
-    toast(`已以 ${user.role} 登入`);
+    toast(`已以 ${user.name} 登入`);
     void (async () => {
-      const payload = remoteInfo || (await checkRemoteContent({ silent: true }));
+      const payload = await checkRemoteContent({ silent: true, force: true });
       if (payload) maybeApplyRemote(payload, "load");
+      void refreshWishes();
     })();
     go("/", { replace: true });
   };
@@ -594,7 +759,7 @@ function renderLogin() {
 
 function renderHome() {
   const role = getRole();
-  setChrome({ title: "任務遊戲盒", subtitle: role || "" });
+  setChrome({ title: "任務遊戲盒", subtitle: displayName(role) });
   const meta = store.getContentMeta();
   const versionLine = `目前：第 ${meta.version} 版・${formatPublishedAtDisplay(meta.publishedAt)}`;
   const standalone =
@@ -621,6 +786,7 @@ function renderHome() {
 
   const pendingBets = countPending(betStore.get().bets);
   view.innerHTML = `
+    ${scopeSwitchHtml()}
     ${wishBannerHtml(wishStore.get())}
     <section class="game-grid">
       ${GAMES.map(
@@ -654,7 +820,7 @@ function renderHome() {
     <div class="home-dock">
       <button type="button" class="dock-btn dock-logout" data-act="logout">登出</button>
       <div class="dock-right">
-        <span class="dock-role">目前身份：<strong>${escapeHtml(role)}</strong></span>
+        <span class="dock-role">目前身份：<strong>${escapeHtml(displayName(role))}</strong></span>
         <button type="button" class="dock-btn update-row" data-act="update-content" title="${escapeHtml(versionLine)}">
           更新題庫<span class="badge" data-update-badge hidden>新</span>
         </button>
@@ -662,6 +828,7 @@ function renderHome() {
       </div>
     </div>`;
 
+  bindScopeSwitch(view, renderHome);
   view.querySelectorAll("[data-game]").forEach((btn) => {
     btn.addEventListener("click", () => go(`/game/${btn.dataset.game}`));
   });
@@ -690,6 +857,7 @@ function renderPools() {
   setChrome({ title: "題庫管理", back: true });
   const pools = store.getPools();
   view.innerHTML = `
+    ${scopeSwitchHtml()}
     <div class="section-head">
       <h2>共 ${pools.length} 個題庫</h2>
       <button type="button" class="btn btn-primary" data-act="add">新增題庫</button>
@@ -706,6 +874,7 @@ function renderPools() {
         )
         .join("")}
     </div>`;
+  bindScopeSwitch(view, renderPools);
   view.querySelectorAll("[data-id]").forEach((btn) => {
     btn.addEventListener("click", () => go(`/pools/${btn.dataset.id}`));
   });
@@ -938,6 +1107,7 @@ function renderData() {
   setChrome({ title: "匯出／匯入", back: true });
   const json = store.exportJSON();
   view.innerHTML = `
+    ${scopeSwitchHtml()}
     <h2 class="section-head" style="display:block">匯出</h2>
     <p class="hint">把下面的 JSON 複製起來，到另一台裝置貼上即可還原題庫、設定與紀錄。</p>
     <div class="field">
@@ -959,6 +1129,7 @@ function renderData() {
       <button type="button" class="btn btn-ghost btn-block" data-act="force-pull">重新下載線上題庫</button>
     </div>
 `;
+  bindScopeSwitch(view, renderData);
   view.querySelector("[data-act=copy]").addEventListener("click", () => {
     copyText(document.getElementById("export-box").value);
   });
@@ -1019,6 +1190,7 @@ function renderGame(id) {
   const canSetup = canConfigureGame(getRole());
   setChrome({
     title: game.name,
+    subtitle: isOwnerRole() ? `${playerName(store.getScope())} 的內容` : undefined,
     back: true,
     extraLabel: canSetup ? "遊戲設定" : undefined,
     onExtra: canSetup ? () => openSettings(id) : undefined,
@@ -1126,14 +1298,19 @@ function registerServiceWorker() {
 }
 
 window.addEventListener("hashchange", render);
-if (document.readyState === "loading") {
-  window.addEventListener("DOMContentLoaded", () => {
-    render();
-    checkRemoteContent({ silent: true });
-  });
-} else {
+
+function boot() {
+  // A session from before the two-player login has no token: sign in once more.
+  if (getRole() && !getToken()) clearRole();
+  applyScope();
   render();
   checkRemoteContent({ silent: true });
+  void refreshWishes();
+}
+if (document.readyState === "loading") {
+  window.addEventListener("DOMContentLoaded", boot);
+} else {
+  boot();
 }
 
 registerServiceWorker();

@@ -8,6 +8,17 @@ const CONTENT_SYNC_KEY = "task-game-box-content-sync-v1";
 const OWNER_KEY = "task-game-box-owner-v1";
 const WHEEL_STATE_KEY = "task-game-box-wheel-state-v1";
 const SLOT_STATE_KEY = "task-game-box-slot-state-v1";
+const SCOPE_ORDER = ["greace", "marisa"];
+const DEFAULT_SCOPE = SCOPE_ORDER[0];
+
+/**
+ * Each player has their own pools, game settings and 一番賞. A device only ever holds
+ * the scope it is showing: a player's phone has their own, D's phone switches between
+ * the two. GREACE's scope keeps the original storage keys, so existing data carries over.
+ */
+export const CONTENT_SCOPES = Object.freeze([...SCOPE_ORDER]);
+let scope = DEFAULT_SCOPE;
+const scopedKey = (base, id = scope) => (id === DEFAULT_SCOPE ? base : `${base}:${id}`);
 
 
 export const GAME_IDS = ["wheel", "cards", "grid", "dice", "slots", "board"];
@@ -399,16 +410,24 @@ function getStorage() {
 
 function loadData() {
   try {
-    const raw = getStorage().getItem(STORAGE_KEY);
-    if (!raw) return buildDefaultData();
-    return normalizeData(JSON.parse(raw));
+    const raw = getStorage().getItem(scopedKey(STORAGE_KEY));
+    if (raw) return normalizeData(JSON.parse(raw));
+    const fresh = buildDefaultData();
+    if (scope !== DEFAULT_SCOPE) {
+      // A scope seen for the first time starts from the defaults; only the play history
+      // of this device is carried over. The real content arrives from the Worker.
+      const legacy = getStorage().getItem(STORAGE_KEY);
+      const history = legacy ? JSON.parse(legacy)?.history : null;
+      if (Array.isArray(history)) return normalizeData({ ...fresh, history });
+    }
+    return fresh;
   } catch {
     return buildDefaultData();
   }
 }
 
 function persist(data) {
-  getStorage().setItem(STORAGE_KEY, JSON.stringify(data));
+  getStorage().setItem(scopedKey(STORAGE_KEY), JSON.stringify(data));
 }
 
 const contentChangeListeners = new Set();
@@ -451,6 +470,19 @@ function prunePoolRefs() {
 export const store = {
   get() {
     return data;
+  },
+
+  getScope() {
+    return scope;
+  },
+
+  /** Switch to another player's content. Saves the current scope first. */
+  setScope(next) {
+    if (!SCOPE_ORDER.includes(next) || next === scope) return scope;
+    persist(data);
+    scope = next;
+    data = loadData();
+    return scope;
   },
 
   save() {
@@ -649,7 +681,7 @@ export const store = {
 
   getWheelState() {
     try {
-      const raw = getStorage().getItem(WHEEL_STATE_KEY);
+      const raw = getStorage().getItem(scopedKey(WHEEL_STATE_KEY));
       return raw ? sanitizeWheelState(JSON.parse(raw)) : null;
     } catch {
       return null;
@@ -659,20 +691,20 @@ export const store = {
   setWheelState(state) {
     const clean = sanitizeWheelState(state);
     if (!clean) {
-      getStorage().removeItem(WHEEL_STATE_KEY);
+      getStorage().removeItem(scopedKey(WHEEL_STATE_KEY));
       return null;
     }
-    getStorage().setItem(WHEEL_STATE_KEY, JSON.stringify(clean));
+    getStorage().setItem(scopedKey(WHEEL_STATE_KEY), JSON.stringify(clean));
     return clean;
   },
 
   clearWheelState() {
-    getStorage().removeItem(WHEEL_STATE_KEY);
+    getStorage().removeItem(scopedKey(WHEEL_STATE_KEY));
   },
 
   getSlotState() {
     try {
-      const raw = getStorage().getItem(SLOT_STATE_KEY);
+      const raw = getStorage().getItem(scopedKey(SLOT_STATE_KEY));
       return raw ? JSON.parse(raw) : null;
     } catch {
       return null;
@@ -681,15 +713,15 @@ export const store = {
 
   setSlotState(state) {
     if (!state) {
-      getStorage().removeItem(SLOT_STATE_KEY);
+      getStorage().removeItem(scopedKey(SLOT_STATE_KEY));
       return null;
     }
-    getStorage().setItem(SLOT_STATE_KEY, JSON.stringify(state));
+    getStorage().setItem(scopedKey(SLOT_STATE_KEY), JSON.stringify(state));
     return state;
   },
 
   clearSlotState() {
-    getStorage().removeItem(SLOT_STATE_KEY);
+    getStorage().removeItem(scopedKey(SLOT_STATE_KEY));
   },
 
   exportJSON() {
@@ -733,7 +765,7 @@ export const store = {
       version: Number(meta?.version) > 0 ? Number(meta.version) : 1,
       publishedAt: meta?.publishedAt || null,
     };
-    getStorage().setItem(CONTENT_META_KEY, JSON.stringify(next));
+    getStorage().setItem(scopedKey(CONTENT_META_KEY), JSON.stringify(next));
     return next;
   },
 
@@ -769,16 +801,16 @@ export const store = {
   },
 
   markContentSynced() {
-    getStorage().setItem(CONTENT_SYNC_KEY, this.contentFingerprint(data));
+    getStorage().setItem(scopedKey(CONTENT_SYNC_KEY), this.contentFingerprint(data));
   },
 
   clearContentSync() {
-    getStorage().removeItem(CONTENT_SYNC_KEY);
+    getStorage().removeItem(scopedKey(CONTENT_SYNC_KEY));
   },
 
   /** true if local pools/settings differ from the last applied or published copy. null if unknown. */
   hasUnpublishedChanges() {
-    const snap = getStorage().getItem(CONTENT_SYNC_KEY);
+    const snap = getStorage().getItem(scopedKey(CONTENT_SYNC_KEY));
     if (snap == null) return null;
     return snap !== this.contentFingerprint(data);
   },
@@ -821,7 +853,7 @@ const SEED_META = { version: 1, publishedAt: "2026-12-04T05:00:00+08:00" };
 
 function loadMeta() {
   try {
-    const raw = getStorage().getItem(CONTENT_META_KEY);
+    const raw = getStorage().getItem(scopedKey(CONTENT_META_KEY));
     if (!raw) return { ...SEED_META };
     const parsed = JSON.parse(raw);
     return {

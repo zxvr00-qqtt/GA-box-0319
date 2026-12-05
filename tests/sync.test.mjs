@@ -57,7 +57,7 @@ function makeSync(overrides = {}) {
   const pinsAsked = [];
   const overwritesAsked = [];
   const published = [];
-  let pin = overrides.pin ?? "0908";
+  let pin = overrides.pin ?? "tok-test";
   let remote = overrides.remote ?? seedLocal(3);
   const fetchImpl = overrides.fetchRemote ?? (async () => remote);
   const publish = overrides.publish ?? (async (body) => {
@@ -129,7 +129,7 @@ stop();
   assert(puts.length === 0, "still waiting at 999ms");
   await clock.advance(1);
   assert(puts.length === 1, "one PUT after 1s");
-  assert(puts[0].pin === "0908" && puts[0].pools.some((p) => p.items.some((i) => i.text === "B")), "PUT has the latest items");
+  assert(puts[0].pin === "tok-test" && puts[0].pools.some((p) => p.items.some((i) => i.text === "B")), "PUT has the latest items");
   assert(published[0].version === 4 && store.getContentMeta().version === 4, "local meta follows the server");
   assert(sync.getState().status === "synced" && sync.getState().label === "已同步");
 }
@@ -159,8 +159,8 @@ stop();
   const s2 = makeSync({
     pin: "",
     askPin: () => {
-      prompted = "0908";
-      return "0908";
+      prompted = "tok-test";
+      return "tok-test";
     },
   });
   // rebuild with empty starting pin
@@ -170,7 +170,7 @@ stop();
   s2.sync.requestSync();
   await clock2.advance(1000);
   assert(s2.pinsAsked.length === 1 && s2.puts.length === 1, "asks for the PIN once and publishes");
-  assert(s2.getPin() === "0908", "remembers the entered PIN");
+  assert(s2.getPin() === "tok-test", "remembers the entered PIN");
   void sync;
   void clock;
   void puts;
@@ -214,7 +214,7 @@ stop();
   sync.requestSync();
   await clock.advance(1000);
   assert(calls === 1 && puts.length === 0, "one rejected PUT");
-  assert(sync.getState().status === "pin" && sync.getState().label === "PIN 不正確", "wrong PIN label");
+  assert(sync.getState().status === "pin" && sync.getState().label === "登入已失效，點此輸入 PIN", "expired login label");
   assert(getPin() === "", "forgotten after 401");
   store.addItem("truth", "bad-pin-2", 1);
   sync.requestSync();

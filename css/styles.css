@@ -3555,3 +3555,36 @@ body:has(.home-dock) #app {
     animation: none;
   }
 }
+
+/* D picks which player's content (pools, settings, kuji, wishes) is on screen */
+.scope-switch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 6px 6px 6px 14px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.1));
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.scope-switch-label {
+  flex: none;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.scope-switch .seg {
+  flex: 1;
+  margin-bottom: 0;
+}
+
+.sheet .scope-switch {
+  margin-top: 4px;
+}
+
+.wish-status {
+  margin: 0 0 8px;
+}

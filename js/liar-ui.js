@@ -1,3 +1,4 @@
+import { mitiveSeatName } from "./auth.js";
 import {
   LIAR_DICE_PER_PLAYER,
   LIAR_TOTAL_DICE,
@@ -90,7 +91,7 @@ export function mountLiarDice(root, ui, game, deps) {
 
   const tallyHtml = () =>
     session.tally.rounds
-      ? `<p class="liar-tally"><span>D <b>${session.tally.D}</b> 勝</span><span class="sep">：</span><span><b>${session.tally.mitive}</b> 勝 mitive</span><span class="faint">（共 ${session.tally.rounds} 局，重新整理頁面會歸零）</span></p>`
+      ? `<p class="liar-tally"><span>D <b>${session.tally.D}</b> 勝</span><span class="sep">：</span><span><b>${session.tally.mitive}</b> 勝 ${esc(mitiveSeatName())}</span><span class="faint">（共 ${session.tally.rounds} 局，重新整理頁面會歸零）</span></p>`
       : "";
 
   /* ---------- setup ---------- */
@@ -322,7 +323,7 @@ export function mountLiarDice(root, ui, game, deps) {
         .map((n, i) => liarDieHtml(n, result.marks[who][i]))
         .join("");
       return `<section class="liar-seat is-reveal ${won ? "is-winner" : "is-loser"}" data-seat="${esc(who)}">
-        <div class="liar-seat-head"><b>${esc(who)}</b><span class="liar-badge">${won ? "贏" : "輸"}</span></div>
+        <div class="liar-seat-head"><b>${esc(who === "mitive" ? mitiveSeatName() : who)}</b><span class="liar-badge">${won ? "贏" : "輸"}</span></div>
         <div class="liar-dice has-marks">${dice}</div>
       </section>`;
     };

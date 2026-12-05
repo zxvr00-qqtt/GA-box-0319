@@ -411,6 +411,25 @@ function persist(data) {
   getStorage().setItem(STORAGE_KEY, JSON.stringify(data));
 }
 
+const contentChangeListeners = new Set();
+
+/** Listen for writes that belong in the published document (pools, gameSettings, kuji). */
+export function onPublishedContentChange(fn) {
+  contentChangeListeners.add(fn);
+  return () => contentChangeListeners.delete(fn);
+}
+
+function persistPublished() {
+  persist(data);
+  for (const fn of contentChangeListeners) {
+    try {
+      fn();
+    } catch {
+      // a listener must not break a save
+    }
+  }
+}
+
 let data = loadData();
 
 function prunePoolRefs() {
@@ -462,7 +481,7 @@ export const store = {
   createPool(name) {
     const pool = { id: uid("pool"), name: String(name).trim() || "未命名題庫", items: [] };
     data.pools.push(pool);
-    persist(data);
+    persistPublished();
     return pool;
   },
 
@@ -472,7 +491,7 @@ export const store = {
     const next = String(name).trim();
     if (!next) return pool;
     pool.name = next;
-    persist(data);
+    persistPublished();
     return pool;
   },
 
@@ -483,7 +502,7 @@ export const store = {
     prunePoolRefs();
     if (data.gridState) data.gridState = null;
     if (data.boardState) data.boardState = null;
-    persist(data);
+    persistPublished();
     return true;
   },
 
@@ -498,7 +517,7 @@ export const store = {
       weight: Number(weight) > 0 ? Number(weight) : 1,
     };
     pool.items.push(item);
-    persist(data);
+    persistPublished();
     return item;
   },
 
@@ -515,7 +534,7 @@ export const store = {
       const weight = Number(fields.weight);
       if (Number.isFinite(weight) && weight > 0) item.weight = weight;
     }
-    persist(data);
+    persistPublished();
     return item;
   },
 
@@ -525,7 +544,7 @@ export const store = {
     const index = pool.items.findIndex((i) => i.id === itemId);
     if (index < 0) return false;
     pool.items.splice(index, 1);
-    persist(data);
+    persistPublished();
     return true;
   },
 
@@ -570,7 +589,7 @@ export const store = {
       data.gameSettings[gameId] = merged;
     }
     data.gameSettings = sanitizeGameSettings(data.gameSettings);
-    persist(data);
+    persistPublished();
     return data.gameSettings[gameId];
   },
 
@@ -597,7 +616,7 @@ export const store = {
 
   setKujiConfig(config) {
     data.kuji = sanitizeKujiConfig(config);
-    persist(data);
+    persistPublished();
     return data.kuji;
   },
 
@@ -701,7 +720,7 @@ export const store = {
     const source = parsed.pools ? parsed : parsed.data;
     data = normalizeData(source);
     prunePoolRefs();
-    persist(data);
+    persistPublished();
     return data;
   },
 

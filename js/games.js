@@ -153,7 +153,7 @@ function bindChangePools(root, ui) {
 
 function emptyHint(root, message, ui) {
   if (!canConfigureGame(ui?.getRole?.())) {
-    root.innerHTML = `<div class="empty">目前沒有可抽的題目。請等 D 選好題庫並到「主人模式」發布後，再按「更新題庫」。</div>`;
+    root.innerHTML = `<div class="empty">目前沒有可抽的題目。請等 D 選好題庫後，再按「更新題庫」。</div>`;
     return;
   }
   root.innerHTML = `<div class="empty">${escapeHtml(message)}</div>
@@ -332,7 +332,6 @@ function mountPoolPicker(root, game, ui, onStart) {
   root.innerHTML = `
     <h2 class="picker-title">選擇題庫</h2>
     <p class="hint">${hint}</p>
-    <p class="faint">選好後要讓 mitive 用這組題庫，請到「主人模式」發布，對方再按「更新題庫」。</p>
     ${body}
     <p class="faint" data-summary></p>
     <div class="stack" style="margin-top:16px">
@@ -1515,7 +1514,7 @@ export function settingsFormHtml(gameId) {
         <div class="field-label">每輪推一格次數</div>
         <div class="seg" data-seg="slotNudges">${countSeg("nudges", fruit.nudges)}</div>
       </div>
-      <p class="faint">要讓 mitive 用新的規則，請到「主人模式」發布，再請對方按「更新題庫」。沒發布時，沒寫進題庫的設定會用預設：開啟、各 1 次。</p>
+      <p class="faint">沒寫進題庫的設定會用預設：開啟、各 1 次。儲存後會自動同步到雲端。</p>
       ${reels}`;
   }
 
@@ -1551,7 +1550,7 @@ export function settingsFormHtml(gameId) {
         <div class="field-label">輸家處罰題庫</div>
         <div class="check-list">${poolChecks(settings.poolIds || [], "poolIds")}</div>
       </div>
-      <p class="faint">要讓 mitive 用新的規則和處罰題庫，請到「主人模式」發布，再請對方按「更新題庫」。</p>`;
+      <p class="faint">儲存後會自動同步到雲端。</p>`;
   }
 
   let extra = "";
@@ -1565,7 +1564,7 @@ export function settingsFormHtml(gameId) {
           <button type="button" data-v="remove" class="${mode === "remove" ? "on" : ""}">轉完拿掉</button>
         </div>
       </div>
-      <p class="faint">「轉完拿掉」時，轉到的項目會從轉盤上消失。這個設定和遊戲畫面最上面的開關是同一項。要讓 mitive 用新的模式，請到「主人模式」發布。</p>`;
+      <p class="faint">「轉完拿掉」時，轉到的項目會從轉盤上消失。這個設定和遊戲畫面最上面的開關是同一項。儲存後會自動同步到雲端。</p>`;
   }
   if (gameId === "grid") {
     const size = gridSizeOf(settings);
@@ -1578,7 +1577,7 @@ export function settingsFormHtml(gameId) {
             .join("")}
         </div>
       </div>
-      <p class="faint">和遊戲畫面最上面的 2–9 是同一項設定。改了會重新配獎。要讓 mitive 用新的大小，請到「主人模式」發布。</p>`;
+      <p class="faint">和遊戲畫面最上面的 2–9 是同一項設定。改了會重新配獎。儲存後會自動同步到雲端。</p>`;
   }
   if (gameId === "board") {
     extra = `<p class="faint">棋盤固定 20 格，會從勾選的題庫混合後填滿。若要立刻重排，請到遊戲畫面按「重新佈局棋盤」。</p>`;

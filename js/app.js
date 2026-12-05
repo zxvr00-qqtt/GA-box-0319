@@ -1,4 +1,4 @@
-import { store, formatTaipei, formatResultCopy } from "./store.js";
+import { store, formatTaipei, formatResultCopy, onPublishedContentChange } from "./store.js";
 import {
   getRole,
   setRole,
@@ -20,9 +20,9 @@ import {
   isNewerRemote,
   planContentUpdate,
   publishToWorker,
-  successMessage,
   formatPublishedAtDisplay,
 } from "./publish.js";
+import { createContentSync } from "./sync.js";
 import {
   GAMES,
   mountGame,
@@ -92,13 +92,6 @@ function go(path, { replace = false } = {}) {
   location.hash = hash;
 }
 
-function enterOwner() {
-  if (parseRoute().name !== "home") {
-    history.replaceState(null, "", `${location.pathname}${location.search}#/`);
-  }
-  go("/owner");
-}
-
 let remoteInfo = null;
 let checkingRemote = false;
 
@@ -151,7 +144,7 @@ function confirmUnpublishedOverwrite(payload) {
   const when = formatPublishedAtDisplay(payload.publishedAt);
   confirm({
     title: "線上題庫較新",
-    body: `線上是第 ${payload.version} 版（發布於 ${when}）。這台裝置還有還沒發布的修改，更新後會被覆蓋。本機的抽獎紀錄會保留。`,
+    body: `線上是第 ${payload.version} 版（發布於 ${when}）。這台裝置還有還沒同步的修改，更新後會被覆蓋。本機的抽獎紀錄會保留。`,
     ok: "改用線上題庫",
     onOk: () => {
       try {
@@ -170,6 +163,7 @@ async function checkRemoteContent({ silent = true } = {}) {
       remoteInfo = await fetchRemoteContent({ cacheBust: true });
       maybeApplyRemote(remoteInfo, "load");
       updateContentBadge();
+      if (isOwnerRole() && store.hasUnpublishedChanges() === true) contentSync.requestSync();
       return remoteInfo;
     } catch (err) {
       if (!silent) toast(err.message || "檢查更新失敗", 2600);
@@ -275,7 +269,7 @@ function closeModal() {
   modalRoot.innerHTML = "";
 }
 
-function confirm({ title, body, ok = "確定", danger = false, onOk, hideCancel = false }) {
+function confirm({ title, body, ok = "確定", danger = false, onOk, onCancel, hideCancel = false }) {
   modalRoot.innerHTML = `
     <div class="backdrop" data-close></div>
     <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
@@ -288,12 +282,129 @@ function confirm({ title, body, ok = "確定", danger = false, onOk, hideCancel 
         ${hideCancel ? "" : '<button type="button" class="btn btn-ghost btn-block" data-close>取消</button>'}
       </div>
     </div>`;
-  modalRoot.querySelectorAll("[data-close]").forEach((el) => el.addEventListener("click", closeModal));
-  modalRoot.querySelector("[data-ok]").addEventListener("click", () => {
+  const finish = (accepted) => {
     closeModal();
-    onOk?.();
+    if (accepted) onOk?.();
+    else onCancel?.();
+  };
+  modalRoot.querySelectorAll("[data-close]").forEach((el) => el.addEventListener("click", () => finish(false)));
+  modalRoot.querySelector("[data-ok]").addEventListener("click", () => finish(true));
+}
+
+function askOwnerPin() {
+  return new Promise((resolve) => {
+    modalRoot.innerHTML = `
+    <div class="backdrop" data-close></div>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
+      <h2 id="dlg-title">輸入 D 的 PIN</h2>
+      <p>重新整理後需要再輸入一次，才會把這次的修改同步到雲端。</p>
+      <form>
+        <div class="field">
+          <label for="sync-pin">4 位數 PIN</label>
+          <input id="sync-pin" type="password" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="4 位數" />
+        </div>
+        <div class="stack">
+          <button type="submit" class="btn btn-primary btn-block">繼續同步</button>
+          <button type="button" class="btn btn-ghost btn-block" data-close>取消</button>
+        </div>
+      </form>
+    </div>`;
+    const input = modalRoot.querySelector("#sync-pin");
+    const done = (value) => {
+      closeModal();
+      resolve(value);
+    };
+    modalRoot.querySelectorAll("[data-close]").forEach((el) => el.addEventListener("click", () => done(null)));
+    modalRoot.querySelector("form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      const pin = input.value.trim();
+      if (!/^\d{4}$/.test(pin)) {
+        input.focus();
+        return;
+      }
+      done(pin);
+    });
+    input.focus();
   });
 }
+
+function askOverwriteRemote(remote) {
+  return new Promise((resolve) => {
+    confirm({
+      title: "線上題庫較新",
+      body: `線上是第 ${remote.version} 版（發布於 ${formatPublishedAtDisplay(remote.publishedAt)}）。要覆蓋並發布這台裝置的內容嗎？這台裝置還沒同步的修改會取代線上版本。`,
+      ok: "覆蓋並發布",
+      danger: true,
+      onOk: () => resolve(true),
+      onCancel: () => resolve(false),
+    });
+  });
+}
+
+const contentSync = createContentSync({
+  store,
+  isOwnerRole,
+  getPin: getRememberedOwnerPin,
+  rememberPin: rememberOwnerPin,
+  forgetPin: forgetOwnerPin,
+  askPin: askOwnerPin,
+  askOverwrite: askOverwriteRemote,
+  fetchRemote: () => fetchRemoteContent({ cacheBust: true }),
+  publish: publishToWorker,
+  onPublished: (result) => {
+    remoteInfo = result.payload;
+    updateContentBadge();
+  },
+});
+
+if (typeof window !== "undefined") window.__GAME_HUB_SYNC = contentSync;
+
+let syncHideTimer = 0;
+function paintSyncStatus() {
+  const el = document.getElementById("sync-status");
+  if (!el) return;
+  window.clearTimeout(syncHideTimer);
+  if (!isOwnerRole()) {
+    el.hidden = true;
+    el.textContent = "";
+    el.className = "sync-status";
+    el.removeAttribute("role");
+    return;
+  }
+  const { status, label } = contentSync.getState();
+  if (!label || status === "idle") {
+    el.hidden = true;
+    el.textContent = "";
+    el.className = "sync-status";
+    return;
+  }
+  el.hidden = false;
+  el.textContent = label;
+  el.className = `sync-status is-${status}${status === "error" || status === "pin" ? " is-action" : ""}`;
+  if (status === "synced") {
+    syncHideTimer = window.setTimeout(() => {
+      if (contentSync.getState().status === "synced") {
+        el.hidden = true;
+      }
+    }, 3500);
+  }
+}
+
+let pinNoticeShown = false;
+contentSync.subscribe((state) => {
+  paintSyncStatus();
+  if (state.status === "pin" && state.message === "PIN 不正確" && !pinNoticeShown) {
+    pinNoticeShown = true;
+    notice({ title: "PIN 不正確", body: "PIN 不正確，沒有同步。本機的修改還在，更正 PIN 後再點頂部重試。" });
+  }
+  if (state.status === "synced") pinNoticeShown = false;
+});
+onPublishedContentChange(() => contentSync.requestSync());
+document.getElementById("sync-status")?.addEventListener("click", () => {
+  const { status } = contentSync.getState();
+  if (status === "error" || status === "pin") contentSync.requestSync({ immediate: true });
+});
+
 
 function openSettings(gameId) {
   if (!isOwnerRole()) return;
@@ -363,11 +474,12 @@ const wishViews = createWishViews({ view, setChrome, go, toast, confirm, getRole
 function logout() {
   loginState = { role: null, digits: "", error: "", busy: false };
   clearRole();
+  paintSyncStatus();
   go("/", { replace: true });
 }
 
 function roleCaption(role) {
-  return role === "D" ? "主人，可編輯與發布題庫" : "可玩遊戲、更新題庫與查看紀錄";
+  return role === "D" ? "主人，可編輯題庫，儲存後會自動同步" : "可玩遊戲、更新題庫與查看紀錄";
 }
 
 function renderLogin() {
@@ -451,6 +563,7 @@ function renderLogin() {
     loginState = { role: null, digits: "", error: "", busy: false };
     setRole(user.role, user.id);
     if (user.role === "D") rememberOwnerPin(loginPinDigits);
+    paintSyncStatus();
     toast(`已以 ${user.role} 登入`);
     void (async () => {
       const payload = remoteInfo || (await checkRemoteContent({ silent: true }));
@@ -533,10 +646,6 @@ function renderHome() {
       <button type="button" class="action-row" data-go="#/data">
         <span class="action-ico">${iconSvg("data")}</span>
         <span class="grow"><strong>匯出／匯入</strong><span>用 JSON 在不同裝置間搬移資料</span></span>
-      </button>
-      <button type="button" class="action-row" data-go="#/owner">
-        <span class="action-ico">${iconSvg("owner")}</span>
-        <span class="grow"><strong>主人模式</strong><span>編輯發布設定、發布題庫</span></span>
       </button>
     </section>`
         : ""
@@ -846,6 +955,9 @@ function renderData() {
       <button type="button" class="btn btn-primary btn-block" data-act="import">匯入並覆蓋</button>
       <button type="button" class="btn btn-danger btn-block" data-act="reset">恢復示範題庫</button>
     </div>
+    <div class="stack" style="margin-top:28px">
+      <button type="button" class="btn btn-ghost btn-block" data-act="force-pull">重新下載線上題庫</button>
+    </div>
 `;
   view.querySelector("[data-act=copy]").addEventListener("click", () => {
     copyText(document.getElementById("export-box").value);
@@ -871,6 +983,9 @@ function renderData() {
         }
       },
     });
+  });
+  view.querySelector("[data-act=force-pull]").addEventListener("click", () => {
+    handleUpdateContent();
   });
   view.querySelector("[data-act=reset]").addEventListener("click", () => {
     confirm({
@@ -942,7 +1057,10 @@ function render() {
   else if (route.name === "pool") renderPool(route.id);
   else if (route.name === "history") renderHistory();
   else if (route.name === "data") renderData();
-  else if (route.name === "owner") renderOwner();
+  else if (route.name === "owner") {
+    go("/data", { replace: true });
+    return;
+  }
   else if (route.name === "kujiSetup") kujiViews.renderKujiSetup();
   else if (route.name === "bets") betViews.renderBetList();
   else if (route.name === "betNew") betViews.renderBetNew({ rematchOf: route.rematchOf || null });
@@ -967,64 +1085,6 @@ backBtn.addEventListener("click", () => {
   else if (route.name === "kujiSetup") go("/game/kuji", { replace: true });
   else go("/", { replace: true });
 });
-
-function renderOwner() {
-  setChrome({ title: "主人模式", back: true });
-  const meta = store.getContentMeta();
-  const needPin = !getRememberedOwnerPin();
-  view.innerHTML = `
-    <p class="hint">按「發布題庫」就會把這台裝置的題庫和遊戲設定存到雲端，馬上生效。mitive 重新打開 App 或按「更新題庫」就會拿到，不需要 GitHub 權杖。</p>
-    <p class="faint" data-owner-version>目前：第 ${meta.version} 版・${escapeHtml(formatPublishedAtDisplay(meta.publishedAt))}</p>
-    ${
-      needPin
-        ? `<div class="field" data-owner-pin-field>
-      <label for="owner-pin">D 的 PIN</label>
-      <input id="owner-pin" type="password" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="4 位數" />
-    </div>`
-        : ""
-    }
-    <div class="stack">
-      <button type="button" class="btn btn-primary btn-block" data-act="publish">發布題庫</button>
-      <button type="button" class="btn btn-ghost btn-block" data-act="force-pull">強制重新下載線上題庫</button>
-    </div>
-    <p class="faint">發布會先檢查 PIN，PIN 錯誤不會改到任何東西。「更新題庫」和「強制重新下載」都會直接向雲端抓最新版。也可以到「匯出／匯入」複製 JSON 作為備用。</p>`;
-
-  view.querySelector("[data-act=force-pull]").addEventListener("click", () => {
-    handleUpdateContent();
-  });
-  view.querySelector("[data-act=publish]").addEventListener("click", async () => {
-    const typed = view.querySelector("#owner-pin")?.value.trim() || "";
-    const pin = typed || getRememberedOwnerPin();
-    const btn = view.querySelector("[data-act=publish]");
-    btn.disabled = true;
-    btn.textContent = "發布中…";
-    try {
-      const result = await publishToWorker({
-        pin,
-        pools: store.getPools(),
-        gameSettings: store.get().gameSettings,
-        kuji: store.getKujiConfig(),
-      });
-      rememberOwnerPin(pin);
-      store.setContentMeta({ version: result.version, publishedAt: result.publishedAt });
-      store.markContentSynced();
-      remoteInfo = result.payload;
-      updateContentBadge();
-      notice({ title: "發布成功", body: successMessage(result) });
-      renderOwner();
-    } catch (err) {
-      if (err.status === 401) forgetOwnerPin();
-      notice({ title: "發布失敗", body: err.message || "發布失敗，請稍後再試。" });
-      if (err.status === 401) renderOwner();
-    } finally {
-      const again = view.querySelector("[data-act=publish]");
-      if (again) {
-        again.disabled = false;
-        again.textContent = "發布題庫";
-      }
-    }
-  });
-}
 
 function showUpdateBanner(worker) {
   const bar = document.getElementById("sw-banner");

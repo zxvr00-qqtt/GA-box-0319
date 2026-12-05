@@ -300,7 +300,7 @@ export function createKujiViews(ctx) {
       <div class="backdrop" data-close></div>
       <div class="dialog" role="dialog" aria-modal="true">
         <h2>改最後賞內容</h2>
-        <p>這一套抽完之前都可以改。改完要到「主人模式」發布，mitive 按「更新題庫」才會看到。</p>
+        <p>這一套抽完之前都可以改。儲存後會自動同步，mitive 按「更新題庫」才會看到。</p>
         <div class="field"><input type="text" id="kl-edit" maxlength="300" value="${escapeHtml(config.lastPrize.content)}" /></div>
         <div class="stack">
           <button type="button" class="btn btn-primary btn-block" data-save>儲存</button>
@@ -361,7 +361,7 @@ export function createKujiViews(ctx) {
             <small>回到設定裡的完整張數，共 ${totalTickets(config)} 張</small>
           </button>
         </div>
-        <p class="faint">重置後要到「主人模式」發布，mitive 按「更新題庫」才會拿到新的一套。</p>
+        <p class="faint">重置後會自動同步，mitive 按「更新題庫」就會拿到新的一套。</p>
         <div class="stack">
           <button type="button" class="btn btn-danger btn-block" data-ok>重置</button>
           <button type="button" class="btn btn-ghost btn-block" data-close>取消</button>
@@ -505,10 +505,9 @@ export function createKujiViews(ctx) {
         <p class="bet-error" data-error role="alert"></p>
         <div class="stack">
           <button type="button" class="btn btn-primary btn-block" data-act="save">儲存</button>
-          <button type="button" class="btn btn-block" data-act="save-publish">儲存，再去發布</button>
           <button type="button" class="btn btn-danger btn-block" data-act="reset">提前重置這一套</button>
         </div>
-        <p class="faint">儲存後，到「主人模式」按「發布題庫」，mitive 按「更新題庫」就會拿到這份設定。同一套（編號沒變）會保留她已經抽的進度。</p>`;
+        <p class="faint">儲存後會自動同步到雲端。同一套（編號沒變）會保留她已經抽的進度。</p>`;
       bind();
     };
 
@@ -520,7 +519,7 @@ export function createKujiViews(ctx) {
       if (el) el.textContent = `共 ${total} 張、${on} 級。`;
     };
 
-    const save = (then) => {
+    const save = () => {
       readDraft();
       const clean = sanitizeKujiConfig(draft);
       const problem = validateKujiConfig(clean);
@@ -533,13 +532,8 @@ export function createKujiViews(ctx) {
       errorEl.textContent = "";
       saveConfig(clean);
       haptic(10);
-      if (then === "publish") {
-        toast("已儲存，接著到主人模式發布");
-        go("/owner");
-      } else {
-        toast("已儲存。要讓 mitive 拿到，請到主人模式發布", 2800);
-        go("/game/kuji");
-      }
+      toast("已儲存，正在同步到雲端");
+      go("/game/kuji");
     };
 
     function bind() {
@@ -579,7 +573,6 @@ export function createKujiViews(ctx) {
         paint();
       });
       view.querySelector("[data-act=save]").addEventListener("click", () => save());
-      view.querySelector("[data-act=save-publish]").addEventListener("click", () => save("publish"));
       view.querySelector("[data-act=reset]").addEventListener("click", openResetDialog);
     }
 

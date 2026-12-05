@@ -175,7 +175,9 @@ export function planContentUpdate({ role, remote, local, dirty, reason = "load" 
   }
   if (reason === "load") {
     if (!newer) return { action: "skip", reason: "up-to-date" };
-    if (hasEdits) return { action: "confirm", reason: "unpublished-edits" };
+    // A device that has never synced (dirty === null) should take the live
+    // content, not treat factory defaults as unpublished edits.
+    if (dirty === true) return { action: "confirm", reason: "unpublished-edits" };
     return { action: "apply", reason: "remote-newer" };
   }
   if (newer && !hasEdits) return { action: "apply", reason: "remote-newer" };

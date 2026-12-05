@@ -278,7 +278,7 @@ assert(planContentUpdate({ role: "mitive", remote: remoteV3, local: metaV2, dirt
 assert(planContentUpdate({ role: "mitive", remote: remoteV3, local: remoteV3, dirty: false, reason: "button" }).action === "apply", "mitive button always applies");
 assert(planContentUpdate({ role: "D", remote: remoteV3, local: metaV2, dirty: false, reason: "load" }).action === "apply", "clean D auto-applies a newer remote on load");
 assert(planContentUpdate({ role: "D", remote: remoteV3, local: metaV2, dirty: true, reason: "load" }).action === "confirm", "dirty D confirms on load");
-assert(planContentUpdate({ role: "D", remote: remoteV3, local: metaV2, dirty: null, reason: "load" }).reason === "unpublished-edits", "unknown dirty is treated as edits for D");
+assert(planContentUpdate({ role: "D", remote: remoteV3, local: metaV2, dirty: null, reason: "load" }).action === "apply", "D with no sync snapshot auto-applies live content");
 assert(planContentUpdate({ role: "D", remote: metaV2, local: metaV2, dirty: false, reason: "button" }).reason === "force-pull", "clean D can force-pull the same version");
 assert(planContentUpdate({ role: "D", remote: remoteV3, local: metaV2, dirty: false, reason: "button" }).action === "apply");
 assert(planContentUpdate({ role: null, remote: remoteV3, local: metaV2, dirty: null, reason: "load" }).action === "skip", "logged-out unknown dirty does not auto-apply");
@@ -367,7 +367,7 @@ assert(offline && offline.message.includes("連不上"), "offline publish is exp
 assert(successMessage({ version: 8, publishedAt: "2026-12-05T21:00:00+08:00" }).includes("已經生效"), "success message says it is live");
 
 const swSource = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
-assert(swSource.includes('const CACHE = "task-game-box-v23"'), "SW cache is v23");
+assert(swSource.includes('const CACHE = "task-game-box-v24"'), "SW cache is v24");
 assert(!swSource.includes("./content.json") || !/const ASSETS = \[[^\]]*content\.json/.test(swSource), "content.json is not precached");
 assert(!/ASSETS = \[[\s\S]*content\.json[\s\S]*\]/.test(swSource.split("function")[0]), "content.json not in ASSETS");
 assert(swSource.includes('samePath(request.url, "./content.json")'), "SW special-cases content.json");

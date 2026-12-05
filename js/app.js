@@ -1,16 +1,25 @@
 import { store, formatTaipei, formatResultCopy } from "./store.js";
-import { getRole, setRole, clearRole, identifyUser, isOwnerRole, canAccessRoute } from "./auth.js";
+import {
+  getRole,
+  setRole,
+  clearRole,
+  identifyUser,
+  isOwnerRole,
+  canAccessRoute,
+  rememberOwnerPin,
+  getRememberedOwnerPin,
+  forgetOwnerPin,
+} from "./auth.js";
 import { createBetViews } from "./bets-ui.js";
 import { betStore, countPending } from "./bets.js";
 import { createKujiViews } from "./kuji-ui.js";
 import { createWishViews, wishBannerHtml } from "./wishes-ui.js";
 import { wishStore } from "./wishes.js";
 import {
-  TOKEN_HELP_URL,
   fetchRemoteContent,
   isNewerRemote,
   planContentUpdate,
-  publishContent,
+  publishToWorker,
   successMessage,
   formatPublishedAtDisplay,
 } from "./publish.js";
@@ -438,8 +447,10 @@ function renderLogin() {
       return;
     }
     haptic(16);
+    const loginPinDigits = loginState.digits;
     loginState = { role: null, digits: "", error: "", busy: false };
     setRole(user.role, user.id);
+    if (user.role === "D") rememberOwnerPin(loginPinDigits);
     toast(`已以 ${user.role} 登入`);
     void (async () => {
       const payload = remoteInfo || (await checkRemoteContent({ silent: true }));
@@ -558,7 +569,7 @@ function renderHome() {
   view.querySelector("[data-act=logout]")?.addEventListener("click", () => {
     confirm({
       title: "登出？",
-      body: "會回到登入畫面，下次進入需要再輸入 PIN。這台裝置上已儲存的權杖和賭約不會被清除。",
+      body: "會回到登入畫面，下次進入需要再輸入 PIN。這台裝置上已儲存的賭約不會被清除。",
       ok: "登出",
       onOk: logout,
     });
@@ -959,81 +970,58 @@ backBtn.addEventListener("click", () => {
 
 function renderOwner() {
   setChrome({ title: "主人模式", back: true });
-  const cfg = store.getOwnerConfig();
+  const meta = store.getContentMeta();
+  const needPin = !getRememberedOwnerPin();
   view.innerHTML = `
-    <p class="hint">在這台裝置發布題庫到 GitHub，另一台手機按「更新題庫」就會重新下載最新版本。權杖只存在這台裝置，不會匯出，也不會送到其他地方。</p>
-    <ol class="help-list">
-      <li>到 <a href="${TOKEN_HELP_URL}" target="_blank" rel="noopener noreferrer">GitHub 建立 fine-grained 權杖</a>。</li>
-      <li>Repository access 選 <strong>Only select repositories</strong>，只勾 <strong>GA-box-0319</strong>。</li>
-      <li>Permissions 裡把 <strong>Contents</strong> 設成 <strong>Read and write</strong>，其他不用開。</li>
-      <li>產生後貼到下面，再按「發布題庫」。</li>
-    </ol>
-    <div class="field">
-      <label for="owner-token">GitHub 權杖</label>
-      <input id="owner-token" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…" value="${escapeHtml(cfg.token)}" />
-    </div>
-    <div class="field">
-      <label for="owner-name">擁有者</label>
-      <input id="owner-name" type="text" spellcheck="false" value="${escapeHtml(cfg.owner)}" />
-    </div>
-    <div class="field">
-      <label for="owner-repo">專案名稱</label>
-      <input id="owner-repo" type="text" spellcheck="false" value="${escapeHtml(cfg.repo)}" />
-    </div>
-    <div class="field">
-      <label for="owner-branch">分支</label>
-      <input id="owner-branch" type="text" spellcheck="false" value="${escapeHtml(cfg.branch)}" />
-    </div>
+    <p class="hint">按「發布題庫」就會把這台裝置的題庫和遊戲設定存到雲端，馬上生效。mitive 重新打開 App 或按「更新題庫」就會拿到，不需要 GitHub 權杖。</p>
+    <p class="faint" data-owner-version>目前：第 ${meta.version} 版・${escapeHtml(formatPublishedAtDisplay(meta.publishedAt))}</p>
+    ${
+      needPin
+        ? `<div class="field" data-owner-pin-field>
+      <label for="owner-pin">D 的 PIN</label>
+      <input id="owner-pin" type="password" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="4 位數" />
+    </div>`
+        : ""
+    }
     <div class="stack">
-      <button type="button" class="btn btn-primary btn-block" data-act="save">儲存設定</button>
       <button type="button" class="btn btn-primary btn-block" data-act="publish">發布題庫</button>
       <button type="button" class="btn btn-ghost btn-block" data-act="force-pull">強制重新下載線上題庫</button>
-      <button type="button" class="btn btn-ghost btn-block" data-act="clear-token">清除權杖</button>
     </div>
-    <p class="faint">發布後，GitHub Pages 大約需要 1–2 分鐘才會更新。「更新題庫」和「強制重新下載」會再向 GitHub 抓一次最新檔，不受這段快取影響。若不想設定權杖，也可以到「匯出／匯入」複製 JSON 作為備用。</p>`;
+    <p class="faint">發布會先檢查 PIN，PIN 錯誤不會改到任何東西。「更新題庫」和「強制重新下載」都會直接向雲端抓最新版。也可以到「匯出／匯入」複製 JSON 作為備用。</p>`;
 
-  const readForm = () => ({
-    token: view.querySelector("#owner-token").value.trim(),
-    owner: view.querySelector("#owner-name").value.trim(),
-    repo: view.querySelector("#owner-repo").value.trim(),
-    branch: view.querySelector("#owner-branch").value.trim(),
-  });
-
-  view.querySelector("[data-act=save]").addEventListener("click", () => {
-    store.setOwnerConfig(readForm());
-    toast("已儲存在這台裝置");
-  });
-  view.querySelector("[data-act=clear-token]").addEventListener("click", () => {
-    store.clearOwnerToken();
-    view.querySelector("#owner-token").value = "";
-    toast("已清除權杖");
-  });
   view.querySelector("[data-act=force-pull]").addEventListener("click", () => {
     handleUpdateContent();
   });
   view.querySelector("[data-act=publish]").addEventListener("click", async () => {
-    const form = readForm();
-    store.setOwnerConfig(form);
+    const typed = view.querySelector("#owner-pin")?.value.trim() || "";
+    const pin = typed || getRememberedOwnerPin();
     const btn = view.querySelector("[data-act=publish]");
     btn.disabled = true;
     btn.textContent = "發布中…";
     try {
-      const result = await publishContent({
-        ...form,
+      const result = await publishToWorker({
+        pin,
         pools: store.getPools(),
         gameSettings: store.get().gameSettings,
         kuji: store.getKujiConfig(),
       });
+      rememberOwnerPin(pin);
       store.setContentMeta({ version: result.version, publishedAt: result.publishedAt });
       store.markContentSynced();
       remoteInfo = result.payload;
       updateContentBadge();
       notice({ title: "發布成功", body: successMessage(result) });
+      renderOwner();
     } catch (err) {
+      if (err.status === 401) forgetOwnerPin();
       notice({ title: "發布失敗", body: err.message || "發布失敗，請稍後再試。" });
+      if (err.status === 401) renderOwner();
     } finally {
-      btn.disabled = false;
-      btn.textContent = "發布題庫";
+      const again = view.querySelector("[data-act=publish]");
+      if (again) {
+        again.disabled = false;
+        again.textContent = "發布題庫";
+      }
     }
   });
 }

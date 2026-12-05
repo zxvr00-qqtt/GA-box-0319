@@ -25,20 +25,22 @@ https://zxvr00-qqtt.github.io/GA-box-0319/
 2. 如果有新版本，首頁的「更新題庫」旁會出現「有新題庫」標記。
 3. 點「更新題庫」，確認後就會用線上最新題庫覆蓋這台裝置的題庫與遊戲設定。抽獎紀錄會保留。
 
-發布後 GitHub Pages 大約需要 **1–2 分鐘** 才會刷新，如果剛發布就更新、還看到舊版，稍等再試一次。
+發布後立刻生效（內容存在 Cloudflare D1，不經過 GitHub Pages）。
 
 ## 主人怎麼發布題庫
 
-在 App 裡改好題庫後，用「主人模式」一鍵發布（建議只在你自己的手機設定）：
+在 App 裡改好題庫後，用 D 的身分登入，到「主人模式」按「發布題庫」：
 
-1. 進入「匯出／匯入」，頁面最下方有一個不明显的「主人模式」；或在首頁長按標題「任務遊戲盒」。
-2. 到 [GitHub 建立 fine-grained 權杖](https://github.com/settings/personal-access-tokens/new)。
-3. Repository access 選 **Only select repositories**，只勾 **GA-box-0319**。
-4. Permissions 把 **Contents** 設成 **Read and write**，其他不用開。
-5. 把權杖貼到「主人模式」裡（只會存在這台裝置，不會跟著題庫送出去）。
-6. 按「發布題庫」。成功後等 1–2 分鐘，再請對方按「更新題庫」。
+1. 用 D 的 PIN 登入。
+2. 進入「匯出／匯入」，頁面最下方有一個不明顯的「主人模式」；或在首頁長按標題「任務遊戲盒」。
+3. 按「發布題庫」。PIN 由伺服器檢查，不需要 GitHub 權杖。
+4. mitive 重新打開 App（或按「更新題庫」）就會拿到最新版。
 
-不想設定權杖時，也可以在「匯出／匯入」複製 JSON，作為在裝置之間搬移資料的備用方式。
+線上內容放在 Cloudflare Worker `game-hub-api`（程式碼在 `worker/index.js`）綁定的 D1 資料庫 `game-hub`。
+`GET /content` 公開讀取；`PUT /content` 需要 D 的 PIN（Worker 的 secret `D_PIN`，不在程式碼裡），伺服器負責遞增版本與發布時間，並限制錯誤 PIN 的嘗試次數。
+Worker 連不上時，App 會退回讀取隨網站附上的 `content.json`。
+
+也可以在「匯出／匯入」複製 JSON，作為在裝置之間搬移資料的備用方式。
 
 ## 本機預覽
 

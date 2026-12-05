@@ -8,6 +8,9 @@ export const TOKEN_HELP_URL = "https://github.com/settings/personal-access-token
 
 export const CONTENT_PATH = "content.json";
 
+/** Cloudflare Worker + D1 that stores the published content. D's PIN is checked there. */
+export const WORKER_URL = "https://game-hub-api.zxvr00.workers.dev";
+
 export const SEED_PUBLISHED_AT = "2026-12-04T05:00:00+08:00";
 
 export function utf8ToBase64(text) {
@@ -180,7 +183,18 @@ export function planContentUpdate({ role, remote, local, dirty, reason = "load" 
   return { action: "confirm", reason: "force-pull" };
 }
 
-export async function fetchRemoteContent({ fetchImpl = fetch, url, cacheBust = true, mirrorUrl, href } = {}) {
+export function workerContentUrl({ workerUrl = WORKER_URL, cacheBust = true } = {}) {
+  const base = `${String(workerUrl).replace(/\/+$/, "")}/content`;
+  return cacheBust ? `${base}?t=${Date.now()}` : base;
+}
+
+/** The Worker is cross-origin: send no custom headers so the GET needs no CORS preflight. */
+async function fetchWorkerContent({ fetchImpl, workerUrl, cacheBust }) {
+  const response = await fetchImpl(workerContentUrl({ workerUrl, cacheBust }), { cache: "no-store" });
+  return readContentResponse(response);
+}
+
+async function fetchStaticContent({ fetchImpl, url, cacheBust, mirrorUrl, href }) {
   const primary = url || contentUrl(cacheBust);
   const urls = [primary];
   if (url == null) {
@@ -211,6 +225,83 @@ export async function fetchRemoteContent({ fetchImpl = fetch, url, cacheBust = t
     throw firstErr || new Error("讀取線上題庫失敗。");
   }
   return pickNewestContent(payloads);
+}
+
+/**
+ * Latest published content. The Worker (D1) is the source of truth; if it cannot be
+ * reached, fall back to the static content.json that ships with the site.
+ * Passing `url` (tests, tools) reads only that static file.
+ */
+export async function fetchRemoteContent({
+  fetchImpl = fetch,
+  url,
+  cacheBust = true,
+  mirrorUrl,
+  href,
+  workerUrl = WORKER_URL,
+  useWorker,
+} = {}) {
+  const wantWorker = useWorker === undefined ? url == null && Boolean(workerUrl) : Boolean(useWorker);
+  if (wantWorker) {
+    try {
+      return await fetchWorkerContent({ fetchImpl, workerUrl, cacheBust });
+    } catch {
+      // fall through to the static copy
+    }
+  }
+  return fetchStaticContent({ fetchImpl, url, cacheBust, mirrorUrl, href });
+}
+
+/** D publishes: PUT to the Worker with the PIN. No GitHub token involved. */
+export async function publishToWorker({
+  pin,
+  pools,
+  gameSettings,
+  kuji,
+  workerUrl = WORKER_URL,
+  fetchImpl = fetch,
+} = {}) {
+  const cleanPin = String(pin ?? "").trim();
+  if (!/^\d{4}$/.test(cleanPin)) throw new Error("請輸入 D 的 4 位數 PIN。");
+  let response;
+  try {
+    response = await fetchImpl(`${String(workerUrl).replace(/\/+$/, "")}/content`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pin: cleanPin, content: { pools, gameSettings, ...(kuji ? { kuji } : {}) } }),
+    });
+  } catch {
+    throw new Error("連不上題庫伺服器，請檢查網路後再試。");
+  }
+  let body = null;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+  if (!response.ok) {
+    const err = new Error(explainPublishError(response.status, body));
+    err.status = response.status;
+    throw err;
+  }
+  const version = Number(body?.version);
+  if (!Number.isFinite(version) || !body?.publishedAt) {
+    throw new Error("伺服器回應格式不正確。");
+  }
+  const payload = buildContentPayload({ version, publishedAt: body.publishedAt, pools, gameSettings, kuji });
+  return { version, publishedAt: body.publishedAt, payload };
+}
+
+export function explainPublishError(status, body) {
+  if (status === 401) return "PIN 不正確，沒有發布。";
+  if (status === 429) {
+    const wait = Number(body?.retryAfter);
+    const mins = Number.isFinite(wait) && wait > 0 ? Math.ceil(wait / 60) : null;
+    return mins ? `PIN 試太多次了，請約 ${mins} 分鐘後再試。` : "嘗試太多次，請稍後再試。";
+  }
+  if (status === 413) return "內容太大，沒有發布。";
+  if (status === 400) return body?.error ? `發布失敗：${body.error}` : "內容格式不正確，沒有發布。";
+  return `發布失敗（${status}）。`;
 }
 
 export function explainContentFetchError(status) {
@@ -335,5 +426,5 @@ export async function publishContent({
 }
 
 export function successMessage(result) {
-  return `已發布第 ${result.version} 版（${formatPublishedAtDisplay(result.publishedAt)}）。GitHub Pages 大約需要 1–2 分鐘才會更新，請稍後再在另一台裝置按「更新題庫」。`;
+  return `已發布第 ${result.version} 版（${formatPublishedAtDisplay(result.publishedAt)}）。已經生效，mitive 重新打開 App 或按「更新題庫」就會拿到。`;
 }

@@ -143,9 +143,44 @@ export function setRole(role, userId) {
   return role;
 }
 
+const PIN_SESSION_KEY = "task-game-box-owner-pin-session";
+
+function sessionStore() {
+  try {
+    if (typeof sessionStorage !== "undefined") return sessionStorage;
+  } catch {
+    // private mode may throw
+  }
+  if (!sessionStore._mem) sessionStore._mem = new Map();
+  const map = sessionStore._mem;
+  return {
+    getItem: (key) => (map.has(key) ? map.get(key) : null),
+    setItem: (key, value) => {
+      map.set(key, String(value));
+    },
+    removeItem: (key) => {
+      map.delete(key);
+    },
+  };
+}
+
+/** D's PIN lives only in this tab's sessionStorage, so publishing needs no extra prompt. */
+export function rememberOwnerPin(pin) {
+  if (/^\d{4}$/.test(String(pin))) sessionStore().setItem(PIN_SESSION_KEY, String(pin));
+}
+
+export function getRememberedOwnerPin() {
+  return sessionStore().getItem(PIN_SESSION_KEY) || "";
+}
+
+export function forgetOwnerPin() {
+  sessionStore().removeItem(PIN_SESSION_KEY);
+}
+
 export function clearRole() {
   getStorage().removeItem(ROLE_KEY);
   getStorage().removeItem(USER_KEY);
+  forgetOwnerPin();
 }
 
 export async function login(role, pin) {

@@ -17,6 +17,10 @@ import {
   successMessage,
   githubContentsUrl,
   SEED_PUBLISHED_AT,
+  publishToWorker,
+  explainPublishError,
+  workerContentUrl,
+  WORKER_URL,
 } from "../js/publish.js";
 import { readFileSync } from "node:fs";
 import { buildDefaultData, store } from "../js/store.js";
@@ -186,7 +190,7 @@ assert(published.publishedAt === "2026-12-04T06:00:00+08:00", published.publishe
 assert(published.pools.length === 6, "pools included");
 assert(putBody.message.includes("2026/12/04 06:00"), putBody.message);
 assert(result.version === 4);
-assert(successMessage(result).includes("1–2 分鐘") || successMessage(result).includes("1-2 分鐘"));
+assert(successMessage(result).includes("已經生效"));
 assert(successMessage(result).includes("第 4 版"));
 
 // First publish (no existing file)
@@ -281,8 +285,89 @@ assert(planContentUpdate({ role: null, remote: remoteV3, local: metaV2, dirty: n
 assert(planContentUpdate({ role: null, remote: remoteV3, local: metaV2, dirty: false, reason: "load" }).action === "apply", "logged-out clean device auto-applies");
 assert(planContentUpdate({ role: "mitive", remote: null, local: metaV2, dirty: false, reason: "load" }).action === "skip");
 
+
+// ---- Worker (D1) content source ----
+const jsonRes = (status, data) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
+const workerDoc = { app: "任務遊戲盒", version: 7, publishedAt: "2026-12-05T20:00:00+08:00", pools: [], gameSettings: {} };
+const staticDoc = { app: "任務遊戲盒", version: 3, publishedAt: "2026-12-05T13:14:05+08:00", pools: [], gameSettings: {} };
+
+const seenUrls = [];
+const fromWorker = await fetchRemoteContent({
+  fetchImpl: async (u, init) => {
+    seenUrls.push([String(u), init]);
+    return String(u).startsWith(WORKER_URL) ? jsonRes(200, workerDoc) : jsonRes(200, staticDoc);
+  },
+  href: "https://zxvr00-qqtt.github.io/GA-box-0319/",
+});
+assert(fromWorker.version === 7, "Worker content is preferred");
+assert(seenUrls.length === 1 && seenUrls[0][0].startsWith(`${WORKER_URL}/content?t=`), "only the Worker is asked when it answers");
+assert(seenUrls[0][1].cache === "no-store" && !seenUrls[0][1].headers, "Worker GET sends no custom headers (no CORS preflight)");
+
+const fellBack = await fetchRemoteContent({
+  fetchImpl: async (u) => {
+    if (String(u).startsWith(WORKER_URL)) throw new TypeError("network down");
+    return jsonRes(200, staticDoc);
+  },
+  href: "http://localhost/",
+  mirrorUrl: null,
+});
+assert(fellBack.version === 3, "falls back to content.json when the Worker is unreachable");
+const fellBack2 = await fetchRemoteContent({
+  fetchImpl: async (u) => (String(u).startsWith(WORKER_URL) ? jsonRes(500, { error: "x" }) : jsonRes(200, staticDoc)),
+  href: "http://localhost/",
+  mirrorUrl: null,
+});
+assert(fellBack2.version === 3, "falls back to content.json on a Worker error");
+assert(workerContentUrl({ cacheBust: false }) === `${WORKER_URL}/content`, "workerContentUrl");
+
+// publishing goes to the Worker with the PIN; the Worker decides version and time
+let putCall = null;
+const workerPublished = await publishToWorker({
+  pin: "0000",
+  pools: [{ id: "p", name: "P", items: [] }],
+  gameSettings: { a: 1 },
+  fetchImpl: async (u, init) => {
+    putCall = { u: String(u), init };
+    return jsonRes(200, { ok: true, version: 8, publishedAt: "2026-12-05T21:00:00+08:00" });
+  },
+});
+const sent = JSON.parse(putCall.init.body);
+assert(putCall.u === `${WORKER_URL}/content` && putCall.init.method === "PUT", "publish is a PUT /content");
+assert(sent.pin === "0000" && sent.content.pools[0].id === "p" && sent.content.gameSettings.a === 1, "publish sends pin and content");
+assert(!("version" in sent) && !("version" in sent.content), "client does not choose the version");
+assert(workerPublished.version === 8 && workerPublished.payload.version === 8 && workerPublished.publishedAt.endsWith("+08:00"), "publish returns the server version");
+
+async function publishFails(status, body) {
+  try {
+    await publishToWorker({ pin: "0000", pools: [], gameSettings: {}, fetchImpl: async () => jsonRes(status, body) });
+  } catch (err) {
+    return err;
+  }
+  return null;
+}
+const e401 = await publishFails(401, { error: "bad pin" });
+assert(e401 && e401.status === 401 && e401.message.includes("PIN"), "wrong PIN is reported");
+const e429 = await publishFails(429, { error: "locked", retryAfter: 600 });
+assert(e429 && e429.status === 429 && e429.message.includes("10"), "lockout shows minutes");
+assert(explainPublishError(500, null).includes("500"), "other errors show the status");
+let noPin = null;
+try {
+  await publishToWorker({ pin: "", pools: [], gameSettings: {}, fetchImpl: async () => jsonRes(200, {}) });
+} catch (err) {
+  noPin = err;
+}
+assert(noPin && noPin.message.includes("PIN"), "publishing without a PIN is refused locally");
+let offline = null;
+try {
+  await publishToWorker({ pin: "0000", pools: [], gameSettings: {}, fetchImpl: async () => { throw new TypeError("x"); } });
+} catch (err) {
+  offline = err;
+}
+assert(offline && offline.message.includes("連不上"), "offline publish is explained");
+assert(successMessage({ version: 8, publishedAt: "2026-12-05T21:00:00+08:00" }).includes("已經生效"), "success message says it is live");
+
 const swSource = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
-assert(swSource.includes('const CACHE = "task-game-box-v21"'), "SW cache is v20");
+assert(swSource.includes('const CACHE = "task-game-box-v22"'), "SW cache is v22");
 assert(!swSource.includes("./content.json") || !/const ASSETS = \[[^\]]*content\.json/.test(swSource), "content.json is not precached");
 assert(!/ASSETS = \[[\s\S]*content\.json[\s\S]*\]/.test(swSource.split("function")[0]), "content.json not in ASSETS");
 assert(swSource.includes('samePath(request.url, "./content.json")'), "SW special-cases content.json");

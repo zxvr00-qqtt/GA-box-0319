@@ -17,7 +17,6 @@ import {
   authorLabel,
 } from "./wishes.js";
 import { cloudListWishes, cloudAddWish, cloudSetFulfilled, cloudDeleteWish } from "./cloud.js";
-import { legacyWishesPending, migrateLegacyWishes } from "./wish-sync.js";
 
 const SPARKLE_ICON = `<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
   <circle cx="12" cy="13.2" r="6.2"/>
@@ -85,7 +84,6 @@ export function createWishViews({
 
     let status = "";
     let busy = false;
-    const legacyCount = isD ? legacyWishesPending() : 0;
 
     const draw = () => {
       const data = wishStore.get();
@@ -137,11 +135,6 @@ export function createWishViews({
       </form>
       <div class="wish-toolbar">
         <button type="button" class="btn btn-ghost btn-block" data-act="share" ${wishes.length ? "" : "disabled"}>複製全部</button>
-        ${
-          legacyCount > 0
-            ? `<button type="button" class="btn btn-ghost btn-block" data-act="import-legacy">把這支手機上的舊願望（${legacyCount}）放進 ${escapeHtml(scopeName(scope))} 的許願池</button>`
-            : ""
-        }
       </div>
       <h3 class="section-title">${countLine}</h3>
       <p class="faint wish-status" data-wish-status ${status ? "" : "hidden"}>${escapeHtml(status)}</p>
@@ -221,17 +214,6 @@ export function createWishViews({
         shareOrCopy(formatWishShare(wishStore.get()));
       });
 
-      view.querySelector("[data-act=import-legacy]")?.addEventListener("click", () => {
-        withBusy(async () => {
-          const result = await migrateLegacyWishes({ token, player: scope });
-          if (result.done) {
-            toast(`已放進 ${scopeName(scope)} 的許願池（${result.moved} 則）`, 2400);
-            renderWishes();
-          } else {
-            toast("有些願望沒傳上去，稍後再試。", 2400);
-          }
-        });
-      });
 
       view.querySelectorAll("[data-act=toggle]").forEach((btn) => {
         btn.addEventListener("click", () => {

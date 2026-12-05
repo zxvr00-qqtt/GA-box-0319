@@ -72,7 +72,7 @@ assert(getRole() === null && getUserId() === null && getToken() === "" && displa
 for (const name of ["home", "game", "history", "bets", "bet", "betNew", "betStats", "wishes"]) {
   assert(canAccessRoute({ name }, "mitive"), `player can open ${name}`);
 }
-for (const name of ["owner", "pools", "pool", "data", "betManage", "kujiSetup"]) {
+for (const name of ["pools", "pool", "betManage", "kujiSetup"]) {
   assert(!canAccessRoute({ name }, "mitive"), `player cannot open ${name}`);
   assert(canAccessRoute({ name }, "D"), `D can open ${name}`);
 }

@@ -107,10 +107,6 @@ const appStore = createWishStore();
 appStore.add("隔離測試願望", { role: "D", now: T0, id: "persist-1" });
 const before = appStore.get().wishes.find((w) => w.id === "persist-1");
 assert(before && before.text === "隔離測試願望", "default store accepts a wish");
-const snapshot = store.exportJSON();
-assert(!snapshot.includes("隔離測試願望") && !snapshot.includes("persist-1"), "export JSON does not include wishes");
-store.importJSON(snapshot);
-assert(appStore.get().wishes.some((w) => w.id === "persist-1"), "JSON import does not wipe wishes");
 store.applyRemoteContent({
   version: 1,
   publishedAt: "2026-12-04T12:00:00+08:00",

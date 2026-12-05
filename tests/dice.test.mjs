@@ -40,10 +40,8 @@ assert(store.getGameSettings("dice").liar.minCount === 2, "an invalid count fall
 store.setGameSettings("dice", { poolIds: ["task"] });
 assert(store.getGameSettings("dice").liar.penaltyPoolIds.join() === "penalty", "changing the 比大小 pools leaves the liar penalty pool alone");
 
-// Round trip through export/import keeps clean dice settings.
 store.resetToDefault();
 store.setGameSettings("dice", { liar: { minCount: 3 } });
-const exported = JSON.parse(store.exportJSON());
-assert(exported.gameSettings.dice.liar.minCount === 3 && !("diceCount" in exported.gameSettings.dice), "export carries only the new fields");
+assert(store.getGameSettings("dice").liar.minCount === 3 && !("diceCount" in store.getGameSettings("dice")), "settings keep only the new fields");
 
 console.log("dice tests ok");

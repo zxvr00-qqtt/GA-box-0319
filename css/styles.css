@@ -3588,3 +3588,15 @@ body:has(.home-dock) #app {
 .wish-status {
   margin: 0 0 8px;
 }
+
+
+.settings-reload {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line, rgba(255, 255, 255, 0.1));
+}
+
+.settings-reload .faint {
+  margin: 8px 4px 0;
+  text-align: center;
+}

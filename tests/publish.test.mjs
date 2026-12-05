@@ -240,8 +240,6 @@ const owner = store.getOwnerConfig();
 assert(owner.owner === "zxvr00-qqtt" && owner.repo === "GA-box-0319" && owner.branch === "main");
 store.setOwnerConfig({ token: "secret-token-value" });
 assert(store.getOwnerConfig().token === "secret-token-value");
-const exported = store.exportJSON();
-assert(!exported.includes("secret-token-value"), "token must not appear in export");
 store.clearOwnerToken();
 assert(store.getOwnerConfig().token === "");
 
@@ -398,7 +396,7 @@ assert(offline && offline.message.includes("連不上"), "offline publish is exp
 assert(successMessage({ version: 8, publishedAt: "2026-12-05T21:00:00+08:00" }).includes("已經生效"), "success message says it is live");
 
 const swSource = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
-assert(swSource.includes('const CACHE = "task-game-box-v25"'), "SW cache is v25");
+assert(swSource.includes('const CACHE = "task-game-box-v26"'), "SW cache is v26");
 assert(!swSource.includes("./content.json") || !/const ASSETS = \[[^\]]*content\.json/.test(swSource), "content.json is not precached");
 assert(!/ASSETS = \[[\s\S]*content\.json[\s\S]*\]/.test(swSource.split("function")[0]), "content.json not in ASSETS");
 assert(swSource.includes('samePath(request.url, "./content.json")'), "SW special-cases content.json");

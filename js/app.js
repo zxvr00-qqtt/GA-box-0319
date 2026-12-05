@@ -452,11 +452,16 @@ function openSettings(gameId) {
         <button type="button" class="btn btn-primary btn-block" data-save>儲存設定</button>
         <button type="button" class="btn btn-ghost btn-block" data-close>取消</button>
       </div>
+      <div class="settings-reload">
+        <button type="button" class="btn btn-ghost btn-block" data-act="force-pull">重新下載題庫</button>
+        <p class="faint">用線上題庫覆蓋 ${escapeHtml(playerName(store.getScope()) || "")} 這台裝置上的內容。抽獎紀錄會保留。</p>
+      </div>
     </div>`;
   const sheet = modalRoot.querySelector(".sheet");
   bindSettingsExtras(sheet);
   bindScopeSwitch(sheet, () => openSettings(gameId));
   modalRoot.querySelectorAll("[data-close]").forEach((el) => el.addEventListener("click", closeModal));
+  sheet.querySelector("[data-act=force-pull]").addEventListener("click", () => handleUpdateContent());
   modalRoot.querySelector("[data-save]").addEventListener("click", () => {
     const patch = readSettingsForm(gameId, sheet);
     const prevWheel = gameId === "wheel" ? store.getGameSettings(gameId) : null;
@@ -809,10 +814,6 @@ function renderHome() {
         <span class="action-ico">${iconSvg("pools")}</span>
         <span class="grow"><strong>題庫管理</strong><span>新增、改寫或調整權重</span></span>
       </button>
-      <button type="button" class="action-row" data-go="#/data">
-        <span class="action-ico">${iconSvg("data")}</span>
-        <span class="grow"><strong>匯出／匯入</strong><span>用 JSON 在不同裝置間搬移資料</span></span>
-      </button>
     </section>`
         : ""
     }
@@ -1103,76 +1104,6 @@ function renderHistory() {
   });
 }
 
-function renderData() {
-  setChrome({ title: "匯出／匯入", back: true });
-  const json = store.exportJSON();
-  view.innerHTML = `
-    ${scopeSwitchHtml()}
-    <h2 class="section-head" style="display:block">匯出</h2>
-    <p class="hint">把下面的 JSON 複製起來，到另一台裝置貼上即可還原題庫、設定與紀錄。</p>
-    <div class="field">
-      <textarea id="export-box" readonly>${escapeHtml(json)}</textarea>
-    </div>
-    <div class="stack">
-      <button type="button" class="btn btn-primary btn-block" data-act="copy">複製全部 JSON</button>
-    </div>
-    <h2 style="margin:28px 0 8px;font-size:1.05rem">匯入</h2>
-    <p class="hint">貼上先前匯出的內容。匯入後會覆蓋目前這台裝置上的資料。</p>
-    <div class="field">
-      <textarea id="import-box" placeholder="在這裡貼上 JSON"></textarea>
-    </div>
-    <div class="stack">
-      <button type="button" class="btn btn-primary btn-block" data-act="import">匯入並覆蓋</button>
-      <button type="button" class="btn btn-danger btn-block" data-act="reset">恢復示範題庫</button>
-    </div>
-    <div class="stack" style="margin-top:28px">
-      <button type="button" class="btn btn-ghost btn-block" data-act="force-pull">重新下載線上題庫</button>
-    </div>
-`;
-  bindScopeSwitch(view, renderData);
-  view.querySelector("[data-act=copy]").addEventListener("click", () => {
-    copyText(document.getElementById("export-box").value);
-  });
-  view.querySelector("[data-act=import]").addEventListener("click", () => {
-    const text = document.getElementById("import-box").value.trim();
-    if (!text) {
-      toast("請先貼上 JSON");
-      return;
-    }
-    confirm({
-      title: "用匯入資料覆蓋？",
-      body: "目前的題庫、遊戲設定與歷史紀錄都會被取代。",
-      ok: "匯入",
-      danger: true,
-      onOk: () => {
-        try {
-          store.importJSON(text);
-          toast("匯入完成");
-          render();
-        } catch (err) {
-          toast(err.message || "匯入失敗");
-        }
-      },
-    });
-  });
-  view.querySelector("[data-act=force-pull]").addEventListener("click", () => {
-    handleUpdateContent();
-  });
-  view.querySelector("[data-act=reset]").addEventListener("click", () => {
-    confirm({
-      title: "恢復示範題庫？",
-      body: "會清掉你改過的題庫與紀錄，回到一開始的範例內容。",
-      ok: "恢復",
-      danger: true,
-      onOk: () => {
-        store.resetToDefault();
-        toast("已恢復示範內容");
-        render();
-      },
-    });
-  });
-}
-
 function renderGame(id) {
   const game = GAMES.find((g) => g.id === id);
   if (!game) {
@@ -1228,9 +1159,8 @@ function render() {
   else if (route.name === "pools") renderPools();
   else if (route.name === "pool") renderPool(route.id);
   else if (route.name === "history") renderHistory();
-  else if (route.name === "data") renderData();
-  else if (route.name === "owner") {
-    go("/data", { replace: true });
+  else if (route.name === "data" || route.name === "owner") {
+    go("/", { replace: true });
     return;
   }
   else if (route.name === "kujiSetup") kujiViews.renderKujiSetup();

@@ -724,38 +724,6 @@ export const store = {
     getStorage().removeItem(scopedKey(SLOT_STATE_KEY));
   },
 
-  exportJSON() {
-    const payload = {
-      app: "任務遊戲盒",
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      pools: data.pools,
-      gameSettings: data.gameSettings,
-      kuji: data.kuji,
-      history: data.history,
-      gridState: data.gridState,
-      boardState: data.boardState,
-    };
-    return JSON.stringify(payload, null, 2);
-  },
-
-  importJSON(text) {
-    let parsed;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      throw new Error("JSON 格式不正確，請貼上完整的匯出內容。");
-    }
-    if (!isPlainObject(parsed)) {
-      throw new Error("匯入資料不是有效的物件。");
-    }
-    const source = parsed.pools ? parsed : parsed.data;
-    data = normalizeData(source);
-    prunePoolRefs();
-    persistPublished();
-    return data;
-  },
-
   getContentMeta() {
     return loadMeta();
   },

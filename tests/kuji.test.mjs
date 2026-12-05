@@ -337,12 +337,6 @@ function drainExceptLast(config, now = 1000) {
   store.applyRemoteContent({ ...legacy, version: 6 });
   assert(store.getKujiConfig().boxId === "kuji_published", "content without kuji keeps this phone's box");
 
-  // export / import round trip
-  const exported = store.exportJSON();
-  store.resetToDefault();
-  store.importJSON(exported);
-  assert(store.getKujiConfig().boxId === "kuji_published", "export/import keeps the box config");
-  assert(JSON.parse(exported).kuji.lastPrize.mode === "fixed", "export includes the box config");
   assert(normalizeData({ pools: [] }).kuji.boxId === "kuji_default", "data without kuji gets the default box");
   assert(!("box" in store.get().gameSettings) && !("kuji" in store.get().gameSettings), "old blind-box settings are gone");
 

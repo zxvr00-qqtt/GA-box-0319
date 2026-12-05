@@ -46,6 +46,14 @@ D 改完並同步到雲端後：
 
 要重新下載線上題庫，到任一遊戲的「遊戲設定」按「重新下載題庫」，會套用目前選中的那位玩家的內容。
 
+## 私聊
+
+- 首頁的「私聊」進入。D 可以分別和 GREACE、MARISA 聊；GREACE 和 MARISA 各自只看得到自己和 D 的對話（伺服器端檢查，看別人的會回 403）。
+- 訊息即時送達：每個對話一個 Cloudflare Durable Object（WebSocket，休眠模式），訊息存在 D1 的 `chat_messages`，往上滑可載入更早的訊息；已讀記在 `chat_reads`。
+- 新訊息提醒：在聊天畫面右上角的鈴鐺打開（預設關閉，每個人、每台裝置各自設定）。App 不在前景時，Worker 用 Web Push 通知「你有新訊息」，不會顯示內容；點通知直接打開聊天。
+- iPhone 需要 iOS 16.4 以上，而且要先用 Safari「分享 → 加入主畫面」，從主畫面打開 App 才能開通知。
+- VAPID 金鑰存在 Worker secret（`VAPID_PRIVATE_JWK`、`VAPID_PUBLIC`），訂閱存在 D1 的 `push_subs`。之後重新部署 Worker 不要再送 Durable Object 的 `v1` migration，也不要換 `TOKEN_KEY`（會讓大家都要重新登入）。
+
 ## 雲端（Cloudflare Worker + D1）
 
 Worker `game-hub-api`（程式碼在 `worker/index.js`）綁定 D1 資料庫 `game-hub`。PIN 與簽章金鑰都放在 Worker 的 secret（`D_PIN`、`GREACE_PIN`、`MARISA_PIN`、`TOKEN_KEY`），不在程式碼裡。

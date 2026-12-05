@@ -1,4 +1,4 @@
-const CACHE = "task-game-box-v26";
+const CACHE = "task-game-box-v27";
 const ASSETS = [
   "./",
   "./index.html",
@@ -23,6 +23,11 @@ const ASSETS = [
   "./js/kuji-ui.js",
   "./js/wishes.js",
   "./js/wishes-ui.js",
+  "./js/chat.js",
+  "./js/chat-api.js",
+  "./js/chat-live.js",
+  "./js/chat-ui.js",
+  "./js/push.js",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
   "./icons/apple-touch-icon.png",
@@ -111,6 +116,35 @@ self.addEventListener("fetch", (event) => {
           return response;
         })
         .catch(() => undefined);
+    })
+  );
+});
+
+/* New-message notifications. Pushes carry no payload on purpose: the text stays discreet. */
+self.addEventListener("push", (event) => {
+  event.waitUntil(
+    self.registration.showNotification("任務遊戲盒", {
+      body: "你有新訊息",
+      icon: "./icons/icon-192.png",
+      badge: "./icons/icon-192.png",
+      tag: "game-hub-chat",
+      renotify: true,
+      data: { url: "./#/chat" },
+    })
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const target = new URL(event.notification.data?.url || "./#/chat", self.location.href).href;
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((wins) => {
+      for (const win of wins) {
+        if (new URL(win.url).origin === self.location.origin) {
+          return win.focus().then((w) => (w && "navigate" in w ? w.navigate(target) : w)).catch(() => self.clients.openWindow(target));
+        }
+      }
+      return self.clients.openWindow(target);
     })
   );
 });

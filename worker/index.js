@@ -15,6 +15,8 @@
  * DELETE /wishes/:id              D, or the player who made that wish
  * GET    /content                 legacy, public, frozen copy for app versions before v25
  *
+ * Chat and Web Push routes (/chat/*, /push/*) live in chat.js; see the list there.
+ *
  * Instead of a token, a request may carry the PIN in an X-Pin header; both are
  * verified here. Failed PINs are rate limited per IP and globally.
  */
@@ -34,6 +36,13 @@ export const PLAYERS = Object.freeze({
   greace: { name: "GREACE", secret: "GREACE_PIN" },
   marisa: { name: "MARISA", secret: "MARISA_PIN" },
 });
+
+import { handleChatRoutes } from "./chat.js";
+export { ChatRoom } from "./chat.js";
+
+function originAllowed(origin) {
+  return ALLOWED_ORIGINS.includes(origin) || LOCAL_ORIGIN.test(origin);
+}
 
 function corsHeaders(request) {
   const origin = request.headers.get("Origin") || "";
@@ -452,7 +461,7 @@ async function handleWishDelete(request, env, id) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: corsHeaders(request) });
@@ -469,6 +478,8 @@ export default {
       const wishId = /^\/wishes\/([A-Za-z0-9_-]{1,64})$/.exec(path);
       if (wishId && method === "PATCH") return await handleWishPatch(request, env, wishId[1]);
       if (wishId && method === "DELETE") return await handleWishDelete(request, env, wishId[1]);
+      const chat = await handleChatRoutes(request, env, ctx, url, { json, readJsonBody, authenticate, verifyToken, originAllowed });
+      if (chat) return chat;
       return json(request, { error: "找不到。" }, 404);
     } catch (err) {
       return json(request, { error: "伺服器發生錯誤。" }, 500);

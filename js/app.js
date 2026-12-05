@@ -20,6 +20,8 @@ import { betStore, countPending } from "./bets.js";
 import { createKujiViews } from "./kuji-ui.js";
 import { KUJI_STATE_KEY, kujiStateStore } from "./kuji.js";
 import { createWishViews, wishBannerHtml } from "./wishes-ui.js";
+import { createChatViews } from "./chat-ui.js";
+import { chatIdentity } from "./chat.js";
 import { wishStore, wishCacheKey } from "./wishes.js";
 import { cloudListWishes } from "./cloud.js";
 import { migrateLegacyWishes, legacyWishesPending } from "./wish-sync.js";
@@ -64,6 +66,7 @@ function parseRoute() {
   if (parts[0] === "game" && parts[1]) return { name: "game", id: parts[1] === "box" ? "kuji" : parts[1] };
   if (parts[0] === "kuji" && parts[1] === "setup") return { name: "kujiSetup" };
   if (parts[0] === "wishes") return { name: "wishes" };
+  if (parts[0] === "chat") return parts[1] ? { name: "chatConvo", id: parts[1] } : { name: "chat" };
   if (parts[0] === "pools" && parts[1]) return { name: "pool", id: parts[1] };
   if (parts[0] === "pools") return { name: "pools" };
   if (parts[0] === "history") return { name: "history" };
@@ -584,6 +587,7 @@ async function refreshWishes() {
   } catch (err) {
     if (err?.status === 401) {
       // The token is no good any more (PIN rotated or expired): back to the login screen.
+      chatViews.stop();
       clearRole();
       render();
     }
@@ -613,6 +617,19 @@ const betViews = createBetViews({
   poolStore: store,
 });
 
+const chatViews = createChatViews({
+  view,
+  setChrome,
+  go,
+  toast,
+  modalRoot,
+  closeModal,
+  getIdentity: () => chatIdentity(getRole(), getUserId()),
+  getToken,
+  currentRoute: () => (getRole() ? parseRoute().name : "login"),
+});
+if (typeof window !== "undefined") window.__GAME_HUB_CHAT = chatViews;
+
 const kujiViews = createKujiViews({ view, setChrome, go, toast, getRole, scopeSwitchHtml: () => scopeSwitchHtml(), bindScopeSwitch: (root, rerender) => bindScopeSwitch(root, rerender) });
 const wishViews = createWishViews({
   view,
@@ -634,6 +651,7 @@ const wishViews = createWishViews({
 
 function logout() {
   loginState = { role: null, digits: "", error: "", busy: false };
+  chatViews.stop();
   clearRole();
   paintSyncStatus();
   applyScope();
@@ -734,6 +752,7 @@ function renderLogin() {
     remoteInfo = null;
     paintSyncStatus();
     toast(`已以 ${user.name} 登入`);
+    chatViews.start();
     void (async () => {
       const payload = await checkRemoteContent({ silent: true, force: true });
       if (payload) maybeApplyRemote(payload, "load");
@@ -793,6 +812,7 @@ function renderHome() {
   view.innerHTML = `
     ${scopeSwitchHtml()}
     ${wishBannerHtml(wishStore.get())}
+    ${chatViews.bannerHtml()}
     <section class="game-grid">
       ${GAMES.map(
         (game) => `<button type="button" class="game-card" data-game="${game.id}">
@@ -1143,6 +1163,7 @@ function renderGame(id) {
 
 function render() {
   closeModal();
+  chatViews.leave();
   currentGameId = null;
   const role = getRole();
   document.body.classList.toggle("is-login", !role);
@@ -1170,6 +1191,8 @@ function render() {
   else if (route.name === "betStats") betViews.renderBetStats();
   else if (route.name === "betManage") betViews.renderBetManage();
   else if (route.name === "wishes") wishViews.renderWishes();
+  else if (route.name === "chat") chatViews.renderChatIndex();
+  else if (route.name === "chatConvo") chatViews.renderConversation(route.id);
   else renderHome();
   window.scrollTo(0, 0);
 }
@@ -1185,6 +1208,7 @@ backBtn.addEventListener("click", () => {
   if (route.name === "pool") go("/pools", { replace: true });
   else if (["betNew", "bet", "betStats", "betManage"].includes(route.name)) go("/bets", { replace: true });
   else if (route.name === "kujiSetup") go("/game/kuji", { replace: true });
+  else if (route.name === "chatConvo" && isOwnerRole()) go("/chat", { replace: true });
   else go("/", { replace: true });
 });
 
@@ -1233,6 +1257,7 @@ function boot() {
   // A session from before the two-player login has no token: sign in once more.
   if (getRole() && !getToken()) clearRole();
   applyScope();
+  if (getRole()) chatViews.start();
   render();
   checkRemoteContent({ silent: true });
   void refreshWishes();

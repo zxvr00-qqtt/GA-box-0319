@@ -23,6 +23,8 @@ import { createWishViews, wishBannerHtml } from "./wishes-ui.js";
 import { createChatViews } from "./chat-ui.js";
 import { createDuelViews } from "./duel-ui.js";
 import { chatIdentity } from "./chat.js";
+import { APP_VERSION, versionLabel } from "./version.js";
+import { createServiceWorkerUpdater } from "./sw-update.js";
 import { wishStore, wishCacheKey } from "./wishes.js";
 import { cloudListWishes } from "./cloud.js";
 import { migrateLegacyWishes, legacyWishesPending } from "./wish-sync.js";
@@ -460,6 +462,7 @@ function openSettings(gameId) {
       <div class="settings-reload">
         <button type="button" class="btn btn-ghost btn-block" data-act="force-pull">重新下載題庫</button>
         <p class="faint">用線上題庫覆蓋 ${escapeHtml(playerName(store.getScope()) || "")} 這台裝置上的內容。抽獎紀錄會保留。</p>
+        ${appVersionHtml()}
       </div>
     </div>`;
   const sheet = modalRoot.querySelector(".sheet");
@@ -667,6 +670,7 @@ function logout() {
   clearRole();
   paintSyncStatus();
   applyScope();
+  swUpdater.check();
   go("/", { replace: true });
 }
 
@@ -693,6 +697,7 @@ function renderLogin() {
             <strong>mitive</strong>
           </button>
         </div>
+        ${appVersionHtml()}
       </section>`;
     view.querySelectorAll("[data-role]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -728,6 +733,7 @@ function renderLogin() {
           )
           .join("")}
       </div>
+        ${appVersionHtml()}
     </section>`;
 
   const keypad = view.querySelectorAll("[data-key]");
@@ -765,6 +771,7 @@ function renderLogin() {
     paintSyncStatus();
     toast(`已以 ${user.name} 登入`);
     chatViews.start();
+    swUpdater.check();
     void (async () => {
       const payload = await checkRemoteContent({ silent: true, force: true });
       if (payload) maybeApplyRemote(payload, "load");
@@ -859,7 +866,8 @@ function renderHome() {
         </button>
         <button type="button" class="dock-btn" data-go="#/history">歷史紀錄</button>
       </div>
-    </div>`;
+    </div>
+    ${appVersionHtml()}`;
 
   bindScopeSwitch(view, renderHome);
   view.querySelectorAll("[data-game]").forEach((btn) => {
@@ -1230,6 +1238,10 @@ backBtn.addEventListener("click", () => {
   else go("/", { replace: true });
 });
 
+function appVersionHtml() {
+  return `<p class="app-version" data-app-version>${escapeHtml(versionLabel(APP_VERSION))}</p>`;
+}
+
 function showUpdateBanner(worker) {
   const bar = document.getElementById("sw-banner");
   const btn = document.getElementById("sw-banner-btn");
@@ -1245,28 +1257,13 @@ function showUpdateBanner(worker) {
   };
 }
 
+const swUpdater = createServiceWorkerUpdater({
+  onWaiting: showUpdateBanner,
+});
+if (typeof window !== "undefined") window.__GAME_HUB_SW = swUpdater;
+
 function registerServiceWorker() {
-  if (!("serviceWorker" in navigator)) return;
-  window.addEventListener("load", () => {
-    navigator.serviceWorker
-      .register("./sw.js", { scope: "./" })
-      .then((reg) => {
-        if (reg.waiting) showUpdateBanner(reg.waiting);
-        reg.addEventListener("updatefound", () => {
-          const installing = reg.installing;
-          if (!installing) return;
-          installing.addEventListener("statechange", () => {
-            if (installing.state === "installed" && navigator.serviceWorker.controller) {
-              showUpdateBanner(reg.waiting || installing);
-            }
-          });
-        });
-      })
-      .catch(() => {});
-    navigator.serviceWorker.addEventListener("controllerchange", () => {
-      showUpdateBanner(navigator.serviceWorker.controller);
-    });
-  });
+  swUpdater.start();
 }
 
 window.addEventListener("hashchange", render);

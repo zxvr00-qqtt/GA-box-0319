@@ -3860,3 +3860,17 @@ body.kb-open .chat-compose { padding-bottom: 8px; }
 .liar-open.is-confirm { background: var(--danger); color: #fff; }
 .duel-leave { margin-top: 4px; }
 .duel-reveal .text { font-size: 1rem; line-height: 1.6; }
+
+.app-version {
+  margin: 18px 0 0;
+  text-align: center;
+  color: var(--faint, var(--muted));
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+}
+.login-screen .app-version { margin-top: 28px; }
+.home-dock + .app-version {
+  margin: 16px 0 0;
+  padding-bottom: 4px;
+}
+.settings-reload .app-version { margin-top: 16px; }

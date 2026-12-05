@@ -1,4 +1,4 @@
-const CACHE = "task-game-box-v19";
+const CACHE = "task-game-box-v20";
 const ASSETS = [
   "./",
   "./index.html",
@@ -29,7 +29,7 @@ function samePath(url, relative) {
 
 function isNetworkFirst(request) {
   if (request.mode === "navigate") return true;
-  return samePath(request.url, "./index.html") || samePath(request.url, "./") || samePath(request.url, "./content.json");
+  return samePath(request.url, "./index.html") || samePath(request.url, "./");
 }
 
 self.addEventListener("install", (event) => {
@@ -61,6 +61,15 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+
+  // Never cache content.json: GitHub Pages already has a 10-minute CDN TTL,
+  // and a cache-busting query string is not always enough to bypass it.
+  if (samePath(request.url, "./content.json")) {
+    event.respondWith(
+      fetch(request, { cache: "no-store" }).catch(() => undefined)
+    );
+    return;
+  }
 
   if (isNetworkFirst(request)) {
     event.respondWith(

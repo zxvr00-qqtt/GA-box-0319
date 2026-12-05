@@ -3,6 +3,7 @@ import { defaultLiarSettings, sanitizeLiarSettings } from "./liar-dice.js";
 
 const STORAGE_KEY = "task-game-box-v1";
 const CONTENT_META_KEY = "task-game-box-content-meta-v1";
+const CONTENT_SYNC_KEY = "task-game-box-content-sync-v1";
 const OWNER_KEY = "task-game-box-owner-v1";
 const WHEEL_STATE_KEY = "task-game-box-wheel-state-v1";
 
@@ -442,6 +443,7 @@ export const store = {
     data = buildDefaultData();
     persist(data);
     this.setContentMeta({ version: 1, publishedAt: "2026-12-04T05:00:00+08:00" });
+    this.clearContentSync();
     return data;
   },
 
@@ -702,10 +704,35 @@ export const store = {
     });
     prunePoolRefs();
     persist(data);
-    return this.setContentMeta({
+    const meta = this.setContentMeta({
       version: payload.version,
       publishedAt: payload.publishedAt,
     });
+    this.markContentSynced();
+    return meta;
+  },
+
+  contentFingerprint(source = data) {
+    return JSON.stringify({
+      pools: source.pools,
+      gameSettings: source.gameSettings,
+      kuji: source.kuji,
+    });
+  },
+
+  markContentSynced() {
+    getStorage().setItem(CONTENT_SYNC_KEY, this.contentFingerprint(data));
+  },
+
+  clearContentSync() {
+    getStorage().removeItem(CONTENT_SYNC_KEY);
+  },
+
+  /** true if local pools/settings differ from the last applied or published copy. null if unknown. */
+  hasUnpublishedChanges() {
+    const snap = getStorage().getItem(CONTENT_SYNC_KEY);
+    if (snap == null) return null;
+    return snap !== this.contentFingerprint(data);
   },
 
   getOwnerConfig() {

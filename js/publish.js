@@ -86,16 +86,49 @@ export function isNewerRemote(remote, local) {
   const localVer = Number(local?.version);
   if (!Number.isFinite(remoteVer)) return false;
   if (!Number.isFinite(localVer)) return remoteVer > 0;
-  return remoteVer > localVer;
+  if (remoteVer !== localVer) return remoteVer > localVer;
+  const remoteAt = Date.parse(remote?.publishedAt);
+  const localAt = Date.parse(local?.publishedAt);
+  if (Number.isNaN(remoteAt)) return false;
+  if (Number.isNaN(localAt)) return true;
+  return remoteAt > localAt;
 }
 
 export function contentUrl(cacheBust = true) {
   return cacheBust ? `./content.json?t=${Date.now()}` : "./content.json";
 }
 
-export async function fetchRemoteContent({ fetchImpl = fetch, url, cacheBust = true } = {}) {
-  const href = url || contentUrl(cacheBust);
-  const response = await fetchImpl(href, { cache: "no-store" });
+export function githubRawContentUrl({
+  owner = DEFAULT_REPO.owner,
+  repo = DEFAULT_REPO.repo,
+  branch = DEFAULT_REPO.branch,
+  path = CONTENT_PATH,
+  cacheBust = true,
+} = {}) {
+  const base = `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${path}`;
+  return cacheBust ? `${base}?t=${Date.now()}` : base;
+}
+
+export function shouldUseContentMirror(href) {
+  const raw = href || (typeof location !== "undefined" ? location.href : "");
+  try {
+    return new URL(raw, "http://localhost").hostname.endsWith("github.io");
+  } catch {
+    return false;
+  }
+}
+
+export function contentFetchInit() {
+  return {
+    cache: "no-store",
+    headers: {
+      "Cache-Control": "no-cache",
+      Pragma: "no-cache",
+    },
+  };
+}
+
+export async function readContentResponse(response) {
   if (!response.ok) {
     throw new Error(explainContentFetchError(response.status));
   }
@@ -109,6 +142,75 @@ export async function fetchRemoteContent({ fetchImpl = fetch, url, cacheBust = t
     throw new Error("線上題庫格式不正確。");
   }
   return data;
+}
+
+export function pickNewestContent(payloads) {
+  const list = (payloads || []).filter((item) => item && Array.isArray(item.pools));
+  if (!list.length) return null;
+  return list.reduce((best, item) => (isNewerRemote(item, best) ? item : best));
+}
+
+/**
+ * Decide whether to apply a fetched payload.
+ * dirty: true / false / null (unknown, e.g. a device with no sync snapshot yet).
+ * reason: "load" for the silent start-up check, "button" for 更新題庫 / force-pull.
+ */
+export function planContentUpdate({ role, remote, local, dirty, reason = "load" } = {}) {
+  if (!remote) return { action: "skip", reason: "no-remote" };
+  const newer = isNewerRemote(remote, local);
+  const hasEdits = dirty !== false;
+  if (role !== "D") {
+    if (reason === "button") {
+      if (role === "mitive" || !hasEdits) return { action: "apply", reason: "mitive-pull" };
+      return { action: "confirm", reason: "unpublished-edits" };
+    }
+    if (!newer) return { action: "skip", reason: "up-to-date" };
+    if (role === "mitive") return { action: "apply", reason: "remote-newer" };
+    // Not logged in: only auto-apply when we know there are no local edits.
+    if (!hasEdits) return { action: "apply", reason: "remote-newer" };
+    return { action: "skip", reason: "unknown-role" };
+  }
+  if (reason === "load") {
+    if (!newer) return { action: "skip", reason: "up-to-date" };
+    if (hasEdits) return { action: "confirm", reason: "unpublished-edits" };
+    return { action: "apply", reason: "remote-newer" };
+  }
+  if (newer && !hasEdits) return { action: "apply", reason: "remote-newer" };
+  if (hasEdits) return { action: "confirm", reason: "unpublished-edits" };
+  return { action: "confirm", reason: "force-pull" };
+}
+
+export async function fetchRemoteContent({ fetchImpl = fetch, url, cacheBust = true, mirrorUrl, href } = {}) {
+  const primary = url || contentUrl(cacheBust);
+  const urls = [primary];
+  if (url == null) {
+    const mirror =
+      mirrorUrl === undefined
+        ? shouldUseContentMirror(href)
+          ? githubRawContentUrl({ cacheBust })
+          : null
+        : mirrorUrl;
+    if (mirror) urls.push(mirror);
+  } else if (mirrorUrl) {
+    urls.push(mirrorUrl);
+  }
+
+  const settled = await Promise.all(
+    urls.map(async (target) => {
+      try {
+        const response = await fetchImpl(target, contentFetchInit());
+        return await readContentResponse(response);
+      } catch (err) {
+        return err;
+      }
+    })
+  );
+  const payloads = settled.filter((item) => item && !(item instanceof Error));
+  if (!payloads.length) {
+    const firstErr = settled.find((item) => item instanceof Error);
+    throw firstErr || new Error("讀取線上題庫失敗。");
+  }
+  return pickNewestContent(payloads);
 }
 
 export function explainContentFetchError(status) {

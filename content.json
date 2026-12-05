@@ -1,7 +1,7 @@
 {
   "app": "任務遊戲盒",
-  "version": 2,
-  "publishedAt": "2026-12-05T01:52:54+08:00",
+  "version": 3,
+  "publishedAt": "2026-12-05T13:14:05+08:00",
   "pools": [
     {
       "id": "adventure",

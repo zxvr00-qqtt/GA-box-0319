@@ -6,6 +6,11 @@ import {
   buildContentPayload,
   isNewerRemote,
   fetchRemoteContent,
+  planContentUpdate,
+  pickNewestContent,
+  githubRawContentUrl,
+  shouldUseContentMirror,
+  contentFetchInit,
   getRemoteFile,
   publishContent,
   explainGithubError,
@@ -13,6 +18,7 @@ import {
   githubContentsUrl,
   SEED_PUBLISHED_AT,
 } from "../js/publish.js";
+import { readFileSync } from "node:fs";
 import { buildDefaultData, store } from "../js/store.js";
 
 function assert(cond, msg) {
@@ -43,6 +49,27 @@ assert(isNewerRemote({ version: 2 }, { version: 1 }) === true);
 assert(isNewerRemote({ version: 1 }, { version: 1 }) === false);
 assert(isNewerRemote({ version: 1 }, { version: 3 }) === false);
 assert(isNewerRemote({}, { version: 1 }) === false);
+assert(
+  isNewerRemote(
+    { version: 2, publishedAt: "2026-12-05T02:00:00+08:00" },
+    { version: 2, publishedAt: "2026-12-05T01:00:00+08:00" }
+  ) === true,
+  "same version, later publishedAt is newer"
+);
+assert(
+  isNewerRemote(
+    { version: 2, publishedAt: "2026-12-05T01:00:00+08:00" },
+    { version: 2, publishedAt: "2026-12-05T02:00:00+08:00" }
+  ) === false,
+  "same version, earlier publishedAt is not newer"
+);
+assert(
+  isNewerRemote(
+    { version: 2, publishedAt: "2026-12-05T01:52:54+08:00" },
+    { version: 2, publishedAt: "2026-12-05T01:52:54+08:00" }
+  ) === false,
+  "identical version and timestamp is not newer"
+);
 
 assert(explainGithubError(401).includes("權杖無效"));
 assert(explainGithubError(403).includes("Contents"));
@@ -77,6 +104,7 @@ const fetched = await fetchRemoteContent({
   fetchImpl: async (url, opts) => {
     assert(String(url).includes("content.json"), url);
     assert(opts.cache === "no-store", "no-store");
+    assert(opts.headers["Cache-Control"] === "no-cache", "Cache-Control");
     return {
       ok: true,
       status: 200,
@@ -85,6 +113,34 @@ const fetched = await fetchRemoteContent({
   },
 });
 assert(fetched.version === 2, "fetchRemoteContent");
+
+const stalePages = buildContentPayload({
+  version: 2,
+  publishedAt: "2026-12-05T01:52:54+08:00",
+  pools: defaults.pools,
+  gameSettings: defaults.gameSettings,
+});
+const freshMirror = buildContentPayload({
+  version: 3,
+  publishedAt: "2026-12-05T13:14:05+08:00",
+  pools: defaults.pools,
+  gameSettings: defaults.gameSettings,
+});
+const fetchedNewer = await fetchRemoteContent({
+  url: "./content.json?t=1",
+  mirrorUrl: "https://raw.githubusercontent.com/zxvr00-qqtt/GA-box-0319/main/content.json?t=1",
+  fetchImpl: async (url, opts) => {
+    assert(opts.cache === "no-store", "mirror no-store");
+    const payload = String(url).includes("raw.githubusercontent.com") ? freshMirror : stalePages;
+    return { ok: true, status: 200, json: async () => payload };
+  },
+});
+assert(fetchedNewer.version === 3, "fetch prefers the newer of Pages and the GitHub raw mirror");
+assert(pickNewestContent([stalePages, freshMirror]).version === 3, "pickNewestContent");
+assert(shouldUseContentMirror("https://zxvr00-qqtt.github.io/GA-box-0319/") === true, "pages host uses mirror");
+assert(shouldUseContentMirror("http://127.0.0.1:8775/") === false, "local dev does not use live mirror");
+assert(githubRawContentUrl({ cacheBust: false }).endsWith("/zxvr00-qqtt/GA-box-0319/main/content.json"), "raw url");
+assert(contentFetchInit().cache === "no-store", "contentFetchInit");
 
 // Mocked GitHub GET + PUT
 const calls = [];
@@ -186,5 +242,57 @@ store.clearOwnerToken();
 assert(store.getOwnerConfig().token === "");
 
 assert(githubContentsUrl({ owner: "zxvr00-qqtt", repo: "GA-box-0319", branch: "main" }).endsWith("/contents/content.json?ref=main"));
+
+
+// Dirty snapshot and apply by pool id (including the new 老虎機附加 pool)
+store.resetToDefault();
+assert(store.hasUnpublishedChanges() === null, "legacy / reset has no sync snapshot");
+store.addItem("exercise", "臨時動作", 1);
+store.applyRemoteContent({
+  version: 3,
+  publishedAt: "2026-12-05T13:14:05+08:00",
+  pools: [
+    { id: "truth", name: "真心話", items: [{ text: "互動時最開心的時刻", weight: 1 }] },
+    { id: "exercise", name: "運動項目", items: [{ text: "直腿鞠躬", weight: 1 }] },
+    { id: "penalty", name: "處罰", items: [{ text: "加做一組", weight: 1 }] },
+    { id: "slotBonus", name: "老虎機附加", items: [{ text: "自己決定次數", weight: 1 }] },
+  ],
+  gameSettings: defaults.gameSettings,
+});
+assert(store.hasUnpublishedChanges() === false, "apply marks the snapshot clean");
+assert(store.getPool("truth").items[0].text === "互動時最開心的時刻", "truth replaced by id");
+assert(store.getPool("exercise").items[0].text === "直腿鞠躬", "exercise replaced by id");
+assert(store.getPool("slotBonus")?.name === "老虎機附加", "new pool is added");
+assert(!store.getItemsFromPools(["exercise"]).some((i) => i.text === "臨時動作"), "old local item is gone");
+assert(!store.getPool("adventure"), "pools not in the payload are dropped");
+store.addItem("truth", "還沒發布的題", 1);
+assert(store.hasUnpublishedChanges() === true, "local edit is dirty");
+
+const metaV2 = { version: 2, publishedAt: "2026-12-05T01:52:54+08:00" };
+const remoteV3 = { version: 3, publishedAt: "2026-12-05T13:14:05+08:00" };
+assert(planContentUpdate({ role: "mitive", remote: remoteV3, local: metaV2, dirty: false, reason: "load" }).action === "apply");
+assert(planContentUpdate({ role: "mitive", remote: remoteV3, local: remoteV3, dirty: false, reason: "button" }).action === "apply", "mitive button always applies");
+assert(planContentUpdate({ role: "D", remote: remoteV3, local: metaV2, dirty: false, reason: "load" }).action === "apply", "clean D auto-applies a newer remote on load");
+assert(planContentUpdate({ role: "D", remote: remoteV3, local: metaV2, dirty: true, reason: "load" }).action === "confirm", "dirty D confirms on load");
+assert(planContentUpdate({ role: "D", remote: remoteV3, local: metaV2, dirty: null, reason: "load" }).reason === "unpublished-edits", "unknown dirty is treated as edits for D");
+assert(planContentUpdate({ role: "D", remote: metaV2, local: metaV2, dirty: false, reason: "button" }).reason === "force-pull", "clean D can force-pull the same version");
+assert(planContentUpdate({ role: "D", remote: remoteV3, local: metaV2, dirty: false, reason: "button" }).action === "apply");
+assert(planContentUpdate({ role: null, remote: remoteV3, local: metaV2, dirty: null, reason: "load" }).action === "skip", "logged-out unknown dirty does not auto-apply");
+assert(planContentUpdate({ role: null, remote: remoteV3, local: metaV2, dirty: false, reason: "load" }).action === "apply", "logged-out clean device auto-applies");
+assert(planContentUpdate({ role: "mitive", remote: null, local: metaV2, dirty: false, reason: "load" }).action === "skip");
+
+const swSource = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
+assert(swSource.includes('const CACHE = "task-game-box-v20"'), "SW cache is v20");
+assert(!swSource.includes("./content.json") || !/const ASSETS = \[[^\]]*content\.json/.test(swSource), "content.json is not precached");
+assert(!/ASSETS = \[[\s\S]*content\.json[\s\S]*\]/.test(swSource.split("function")[0]), "content.json not in ASSETS");
+assert(swSource.includes('samePath(request.url, "./content.json")'), "SW special-cases content.json");
+assert(swSource.includes('fetch(request, { cache: "no-store" })'), "SW fetches content.json with no-store");
+assert(notCached(swSource), "SW does not cache.put content.json");
+
+function notCached(src) {
+  const start = src.indexOf('samePath(request.url, "./content.json")');
+  const block = src.slice(start, src.indexOf("if (isNetworkFirst", start));
+  return block.includes("no-store") && !block.includes("cache.put");
+}
 
 console.log("all publish/update tests passed");

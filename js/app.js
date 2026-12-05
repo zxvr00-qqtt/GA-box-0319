@@ -9,6 +9,7 @@ import {
   TOKEN_HELP_URL,
   fetchRemoteContent,
   isNewerRemote,
+  planContentUpdate,
   publishContent,
   successMessage,
   formatPublishedAtDisplay,
@@ -113,18 +114,64 @@ function hasContentUpdate() {
   return isNewerRemote(remoteInfo, store.getContentMeta());
 }
 
+function applyRemotePayload(payload, { toastOnApply = true } = {}) {
+  const meta = store.applyRemoteContent(payload);
+  remoteInfo = payload;
+  updateContentBadge();
+  if (toastOnApply) toast(`已更新為第 ${meta.version} 版`, 2200);
+  render();
+  return meta;
+}
+
+function maybeApplyRemote(payload, reason) {
+  if (!payload) return { action: "skip", reason: "no-remote" };
+  const plan = planContentUpdate({
+    role: getRole(),
+    remote: payload,
+    local: store.getContentMeta(),
+    dirty: store.hasUnpublishedChanges(),
+    reason,
+  });
+  if (plan.action === "apply") {
+    applyRemotePayload(payload, { toastOnApply: reason === "button" || getRole() !== null });
+  }
+  return plan;
+}
+
+function confirmUnpublishedOverwrite(payload) {
+  const when = formatPublishedAtDisplay(payload.publishedAt);
+  confirm({
+    title: "線上題庫較新",
+    body: `線上是第 ${payload.version} 版（發布於 ${when}）。這台裝置還有還沒發布的修改，更新後會被覆蓋。本機的抽獎紀錄會保留。`,
+    ok: "改用線上題庫",
+    onOk: () => {
+      try {
+        applyRemotePayload(payload);
+      } catch (err) {
+        toast(err.message || "更新失敗", 2600);
+      }
+    },
+  });
+}
+
 async function checkRemoteContent({ silent = true } = {}) {
-  if (checkingRemote) return remoteInfo;
-  checkingRemote = true;
+  if (checkingRemote) return checkingRemote;
+  const run = (async () => {
+    try {
+      remoteInfo = await fetchRemoteContent({ cacheBust: true });
+      maybeApplyRemote(remoteInfo, "load");
+      updateContentBadge();
+      return remoteInfo;
+    } catch (err) {
+      if (!silent) toast(err.message || "檢查更新失敗", 2600);
+      return null;
+    }
+  })();
+  checkingRemote = run;
   try {
-    remoteInfo = await fetchRemoteContent({ cacheBust: true });
-    updateContentBadge();
-    return remoteInfo;
-  } catch (err) {
-    if (!silent) toast(err.message || "檢查更新失敗", 2600);
-    return null;
+    return await run;
   } finally {
-    checkingRemote = false;
+    if (checkingRemote === run) checkingRemote = false;
   }
 }
 
@@ -137,18 +184,15 @@ function updateContentBadge() {
   if (row) row.classList.toggle("has-update", newer);
 }
 
-function confirmApplyRemote(payload) {
+function confirmApplyRemote(payload, { force = false } = {}) {
   const when = formatPublishedAtDisplay(payload.publishedAt);
   confirm({
-    title: "用線上題庫覆蓋？",
+    title: force ? "仍要用線上題庫覆蓋？" : "用線上題庫覆蓋？",
     body: `將用第 ${payload.version} 版（發布於 ${when}）覆蓋這台裝置的題庫與遊戲設定。本機的抽獎紀錄會保留，一番賞的進度也會保留（主人換了新的一套就從頭開始），已開始的戳格子或大富翁棋盤會重排。`,
-    ok: "更新題庫",
+    ok: force ? "仍要更新" : "更新題庫",
     onOk: () => {
       try {
-        const meta = store.applyRemoteContent(payload);
-        remoteInfo = payload;
-        toast(`已更新為第 ${meta.version} 版`, 2200);
-        render();
+        applyRemotePayload(payload);
       } catch (err) {
         toast(err.message || "更新失敗", 2600);
       }
@@ -157,19 +201,36 @@ function confirmApplyRemote(payload) {
 }
 
 async function handleUpdateContent() {
-  const payload = remoteInfo || (await checkRemoteContent({ silent: false }));
-  if (!payload) return;
-  const meta = store.getContentMeta();
-  if (!isNewerRemote(payload, meta) && Number(payload.version) === Number(meta.version)) {
-    confirm({
-      title: "題庫已是最新？",
-      body: `線上目前也是第 ${payload.version} 版（${formatPublishedAtDisplay(payload.publishedAt)}）。仍要重新下載並覆蓋這台裝置的題庫嗎？`,
-      ok: "仍要更新",
-      onOk: () => confirmApplyRemote(payload),
-    });
+  if (checkingRemote) await checkingRemote;
+  let payload;
+  try {
+    payload = await fetchRemoteContent({ cacheBust: true });
+    remoteInfo = payload;
+    updateContentBadge();
+  } catch (err) {
+    toast(err.message || "檢查更新失敗", 2600);
     return;
   }
-  confirmApplyRemote(payload);
+  const plan = planContentUpdate({
+    role: getRole(),
+    remote: payload,
+    local: store.getContentMeta(),
+    dirty: store.hasUnpublishedChanges(),
+    reason: "button",
+  });
+  try {
+    if (plan.action === "apply") {
+      applyRemotePayload(payload);
+      return;
+    }
+    if (plan.reason === "unpublished-edits") {
+      confirmUnpublishedOverwrite(payload);
+      return;
+    }
+    confirmApplyRemote(payload, { force: plan.reason === "force-pull" });
+  } catch (err) {
+    toast(err.message || "更新失敗", 2600);
+  }
 }
 
 async function copyText(text, okMessage = "已複製，可以貼到 Teams") {
@@ -380,6 +441,10 @@ function renderLogin() {
     loginState = { role: null, digits: "", error: "", busy: false };
     setRole(user.role, user.id);
     toast(`已以 ${user.role} 登入`);
+    void (async () => {
+      const payload = remoteInfo || (await checkRemoteContent({ silent: true }));
+      if (payload) maybeApplyRemote(payload, "load");
+    })();
     go("/", { replace: true });
   };
 
@@ -896,7 +961,7 @@ function renderOwner() {
   setChrome({ title: "主人模式", back: true });
   const cfg = store.getOwnerConfig();
   view.innerHTML = `
-    <p class="hint">在這台裝置發布題庫到 GitHub，另一台手機按「更新題庫」就會拿到最新版本。權杖只存在這台裝置，不會匯出，也不會送到其他地方。</p>
+    <p class="hint">在這台裝置發布題庫到 GitHub，另一台手機按「更新題庫」就會重新下載最新版本。權杖只存在這台裝置，不會匯出，也不會送到其他地方。</p>
     <ol class="help-list">
       <li>到 <a href="${TOKEN_HELP_URL}" target="_blank" rel="noopener noreferrer">GitHub 建立 fine-grained 權杖</a>。</li>
       <li>Repository access 選 <strong>Only select repositories</strong>，只勾 <strong>GA-box-0319</strong>。</li>
@@ -922,9 +987,10 @@ function renderOwner() {
     <div class="stack">
       <button type="button" class="btn btn-primary btn-block" data-act="save">儲存設定</button>
       <button type="button" class="btn btn-primary btn-block" data-act="publish">發布題庫</button>
+      <button type="button" class="btn btn-ghost btn-block" data-act="force-pull">強制重新下載線上題庫</button>
       <button type="button" class="btn btn-ghost btn-block" data-act="clear-token">清除權杖</button>
     </div>
-    <p class="faint">發布後，GitHub Pages 大約需要 1–2 分鐘才會更新。若不想設定權杖，也可以到「匯出／匯入」複製 JSON 作為備用。</p>`;
+    <p class="faint">發布後，GitHub Pages 大約需要 1–2 分鐘才會更新。「更新題庫」和「強制重新下載」會再向 GitHub 抓一次最新檔，不受這段快取影響。若不想設定權杖，也可以到「匯出／匯入」複製 JSON 作為備用。</p>`;
 
   const readForm = () => ({
     token: view.querySelector("#owner-token").value.trim(),
@@ -942,6 +1008,9 @@ function renderOwner() {
     view.querySelector("#owner-token").value = "";
     toast("已清除權杖");
   });
+  view.querySelector("[data-act=force-pull]").addEventListener("click", () => {
+    handleUpdateContent();
+  });
   view.querySelector("[data-act=publish]").addEventListener("click", async () => {
     const form = readForm();
     store.setOwnerConfig(form);
@@ -956,7 +1025,9 @@ function renderOwner() {
         kuji: store.getKujiConfig(),
       });
       store.setContentMeta({ version: result.version, publishedAt: result.publishedAt });
+      store.markContentSynced();
       remoteInfo = result.payload;
+      updateContentBadge();
       notice({ title: "發布成功", body: successMessage(result) });
     } catch (err) {
       notice({ title: "發布失敗", body: err.message || "發布失敗，請稍後再試。" });

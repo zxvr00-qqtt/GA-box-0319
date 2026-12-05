@@ -21,6 +21,8 @@ import {
 import { betStore, recordSettledBet, newlyTriggered } from "./bets.js";
 import { mountLiarDice } from "./liar-ui.js";
 import { sanitizeLiarSettings, LIAR_MIN_COUNT_RANGE } from "./liar-dice.js";
+import { mountSlotMachine } from "./slot-ui.js";
+import { sanitizeSlotFruitSettings, sanitizeSlotRound, SLOT_COUNTER_RANGE } from "./slot-machine.js";
 
 export const GAMES = [
   {
@@ -133,6 +135,8 @@ export function shouldShowPoolPicker(role, options = {}) {
   if (options.resumePlay) return false;
   // 骰子 opens straight into 骰鐘吹牛; its pools (penalties) are picked in 遊戲設定.
   if (options.gameId === "dice") return false;
+  // An in-progress or finished 老虎機 round should not be abandoned for the picker.
+  if (options.gameId === "slots" && options.hasSlotRound) return false;
   return canConfigureGame(role);
 }
 
@@ -231,7 +235,19 @@ export function mountGame(gameId, root, ui, options = {}) {
     mounts[gameId](screen, { ...ui, changePools: showPicker }, game);
   };
 
-  if (shouldShowPoolPicker(ui?.getRole?.(), { ...options, gameId })) showPicker();
+  const hasSlotRound =
+    gameId === "slots" &&
+    Boolean(
+      sanitizeSlotRound(
+        store.getSlotState(),
+        store.getGameSettings("slots"),
+        (store.getGameSettings("slots").reels || []).map((reel, i) => {
+          const items = store.getItemsFromPools(reel.poolIds || []);
+          return items.length ? items : [{ id: `empty-${i}`, text: "（空）", weight: 1 }];
+        })
+      )
+    );
+  if (shouldShowPoolPicker(ui?.getRole?.(), { ...options, gameId, hasSlotRound })) showPicker();
   else showPlay();
 }
 
@@ -441,8 +457,9 @@ export function markWheelRemoved(state, itemId, settings, items) {
   return current;
 }
 
-export function prizeResultHtml(text, { actions = true } = {}) {
+export function prizeResultHtml(text, { actions = true, shuffleLabel = "洗牌" } = {}) {
   const lastText = text || "";
+  const shuffle = shuffleLabel || "洗牌";
   return `
     <article class="poke-result${lastText ? "" : " is-empty"}">
       <span class="label">開獎</span>
@@ -452,7 +469,7 @@ export function prizeResultHtml(text, { actions = true } = {}) {
         ? `
     <div class="poke-actions">
       <button type="button" class="btn poke-copy" data-act="copy" ${lastText ? "" : "disabled"}>COPY</button>
-      <button type="button" class="btn poke-shuffle" data-act="shuffle">洗牌</button>
+      <button type="button" class="btn poke-shuffle" data-act="shuffle">${escapeHtml(shuffle)}</button>
     </div>`
         : ""
     }`;
@@ -1283,81 +1300,22 @@ function mountDice(root, ui, game) {
 }
 
 /* ---------------- Slots ---------------- */
-function reelItems(poolIds) {
-  const items = store.getItemsFromPools(poolIds || []);
-  return items.length ? items : [{ id: "empty", text: "（空）", weight: 1 }];
-}
-
 function mountSlots(root, ui, game) {
-  const settings = store.getGameSettings(game.id);
-  const reelsMeta = settings.reels;
-  const sources = reelsMeta.map((reel) => reelItems(reel.poolIds));
-  const hasAny = reelsMeta.some((reel) => store.getItemsFromPools(reel.poolIds || []).length);
-  if (!hasAny) {
-    emptyHint(root, "三個轉輪都還沒有題庫。請在設定裡為每一欄選一個題庫。", ui);
-    return;
-  }
-
-  const ITEM_H = 56;
-  const paint = (locked = null) => {
-    root.innerHTML = `
-      <div class="slot-machine"></div>
-      <div data-result>${locked ? resultBlock(locked) : ""}</div>
-      ${actionsHtml('<button type="button" class="btn btn-primary btn-block" data-act="spin">拉桿開始</button>', ui)}`;
-    const machine = root.querySelector(".slot-machine");
-    const strips = [];
-    reelsMeta.forEach((reel, i) => {
-      const col = document.createElement("div");
-      const loop = [];
-      const src = sources[i];
-      for (let n = 0; n < 18; n += 1) loop.push(src[n % src.length]);
-      col.innerHTML = `<div class="reel-label">${escapeHtml(reel.label || `第 ${i + 1} 欄`)}</div>
-        <div class="reel"><div class="reel-window"></div><div class="reel-strip"></div></div>`;
-      const strip = col.querySelector(".reel-strip");
-      loop.forEach((item) => {
-        const el = document.createElement("div");
-        el.className = "reel-item";
-        el.textContent = item.text;
-        strip.appendChild(el);
-      });
-      strip.style.transform = `translateY(${-ITEM_H * 2}px)`;
-      machine.appendChild(col);
-      strips.push({ strip, loop, src });
-    });
-
-    const btn = root.querySelector("[data-act=spin]");
-    bindChangePools(root, ui);
-    btn.addEventListener("click", () => {
-      btn.disabled = true;
-      haptic(12);
-      const picks = sources.map((src) => {
-        const real = src.filter((x) => x.id !== "empty");
-        return weightedPick(real.length ? real : src);
-      });
-      strips.forEach((entry, i) => {
-        const offset = 8 + i * 2;
-        const idx = offset;
-        // put pick at idx
-        entry.loop[idx] = picks[i];
-        entry.strip.children[idx].textContent = picks[i].text;
-        const y = -ITEM_H * (idx - 1);
-        entry.strip.style.transition = "none";
-        entry.strip.style.transform = "translateY(0px)";
-        void entry.strip.offsetWidth;
-        const spinMs = delay(1400 + i * 350);
-        entry.strip.style.transition = `transform ${spinMs / 1000}s cubic-bezier(0.12, 0.7, 0.08, 1)`;
-        entry.strip.style.transform = `translateY(${y}px)`;
-      });
-      window.setTimeout(() => {
-        haptic([12, 30, 18, 30, 28]);
-        const text = composeSlotResult(picks.map((p) => p.text));
-        paintResult(root.querySelector("[data-result]"), record(ui, game, text), ui);
-        btn.disabled = false;
-        btn.textContent = "再拉一次";
-      }, delay(1400 + 2 * 350 + 80));
-    });
-  };
-  paint();
+  mountSlotMachine(root, ui, game, {
+    store,
+    escapeHtml,
+    haptic,
+    delay,
+    wait,
+    actionsHtml,
+    bindChangePools,
+    prizeResultHtml,
+    bindPrizeCopy,
+    record,
+    emptyHint,
+    composeSlotResult,
+    canConfigureGame,
+  });
 }
 
 /* ---------------- Monopoly board ---------------- */
@@ -1523,6 +1481,12 @@ export function settingsFormHtml(gameId) {
       .join("");
 
   if (gameId === "slots") {
+    const fruit = sanitizeSlotFruitSettings(settings);
+    const [lo, hi] = SLOT_COUNTER_RANGE;
+    const countSeg = (name, value) =>
+      Array.from({ length: hi - lo + 1 }, (_, i) => lo + i)
+        .map((n) => `<button type="button" data-v="${n}" class="${value === n ? "on" : ""}">${n}</button>`)
+        .join("");
     const reels = settings.reels
       .map(
         (reel, i) => `<div class="field">
@@ -1535,7 +1499,24 @@ export function settingsFormHtml(gameId) {
         </div>`
       )
       .join("");
-    return `<p class="hint">${escapeHtml(game.name)}會把三欄結果組成一句任務。</p>${reels}`;
+    return `<p class="hint">${escapeHtml(game.name)}會把三欄結果組成一句任務。</p>
+      <h3 class="settings-h">英式玩法</h3>
+      <div class="duel-toggles">
+        <label class="check-row">
+          <input type="checkbox" data-slot-tog="holdNudge" ${fruit.holdNudge ? "checked" : ""} />
+          <span class="grow"><strong>保留與推一格</strong><small>拉完後可保留某幾欄再重轉，或把某一欄往上／往下推一格</small></span>
+        </label>
+      </div>
+      <div class="field slot-fruit-counts${fruit.holdNudge ? "" : " is-locked"}">
+        <div class="field-label">每輪重轉次數</div>
+        <div class="seg" data-seg="slotRespins">${countSeg("respins", fruit.respins)}</div>
+      </div>
+      <div class="field slot-fruit-counts${fruit.holdNudge ? "" : " is-locked"}">
+        <div class="field-label">每輪推一格次數</div>
+        <div class="seg" data-seg="slotNudges">${countSeg("nudges", fruit.nudges)}</div>
+      </div>
+      <p class="faint">要讓 mitive 用新的規則，請到「主人模式」發布，再請對方按「更新題庫」。沒發布時，沒寫進題庫的設定會用預設：開啟、各 1 次。</p>
+      ${reels}`;
   }
 
   if (gameId === "dice") {
@@ -1617,6 +1598,14 @@ export function bindSettingsExtras(sheet) {
       zhai.closest(".check-row")?.classList.toggle("is-locked", !wild.checked);
     });
   }
+  const holdNudge = sheet.querySelector("[data-slot-tog=holdNudge]");
+  if (holdNudge) {
+    const sync = () => {
+      sheet.querySelectorAll(".slot-fruit-counts").forEach((el) => el.classList.toggle("is-locked", !holdNudge.checked));
+    };
+    holdNudge.addEventListener("change", sync);
+    sync();
+  }
   sheet.querySelectorAll(".seg").forEach((seg) => {
     seg.addEventListener("click", (event) => {
       const btn = event.target.closest("button");
@@ -1629,11 +1618,17 @@ export function bindSettingsExtras(sheet) {
 export function readSettingsForm(gameId, sheet) {
   const settings = store.getGameSettings(gameId);
   if (gameId === "slots") {
+    const current = sanitizeSlotFruitSettings(settings);
     const reels = [0, 1, 2].map((i) => ({
       label: sheet.querySelector(`[name=reel-label-${i}]`)?.value.trim() || `第 ${i + 1} 欄`,
       poolIds: [...sheet.querySelectorAll(`input[name=reel-${i}]:checked`)].map((el) => el.value),
     }));
-    return { reels };
+    return {
+      reels,
+      holdNudge: Boolean(sheet.querySelector("[data-slot-tog=holdNudge]")?.checked),
+      respins: Number(sheet.querySelector("[data-seg=slotRespins] button.on")?.dataset.v ?? current.respins),
+      nudges: Number(sheet.querySelector("[data-seg=slotNudges] button.on")?.dataset.v ?? current.nudges),
+    };
   }
   const poolIds = [...sheet.querySelectorAll('input[name="poolIds"]:checked')].map((el) => el.value);
   const patch = { poolIds };

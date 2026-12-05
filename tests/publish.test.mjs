@@ -282,7 +282,7 @@ assert(planContentUpdate({ role: null, remote: remoteV3, local: metaV2, dirty: f
 assert(planContentUpdate({ role: "mitive", remote: null, local: metaV2, dirty: false, reason: "load" }).action === "skip");
 
 const swSource = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
-assert(swSource.includes('const CACHE = "task-game-box-v20"'), "SW cache is v20");
+assert(swSource.includes('const CACHE = "task-game-box-v21"'), "SW cache is v20");
 assert(!swSource.includes("./content.json") || !/const ASSETS = \[[^\]]*content\.json/.test(swSource), "content.json is not precached");
 assert(!/ASSETS = \[[\s\S]*content\.json[\s\S]*\]/.test(swSource.split("function")[0]), "content.json not in ASSETS");
 assert(swSource.includes('samePath(request.url, "./content.json")'), "SW special-cases content.json");

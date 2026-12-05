@@ -1,11 +1,13 @@
 import { defaultKujiConfig, sanitizeKujiConfig } from "./kuji.js";
 import { defaultLiarSettings, sanitizeLiarSettings } from "./liar-dice.js";
+import { defaultSlotFruitSettings, sanitizeSlotFruitSettings } from "./slot-machine.js";
 
 const STORAGE_KEY = "task-game-box-v1";
 const CONTENT_META_KEY = "task-game-box-content-meta-v1";
 const CONTENT_SYNC_KEY = "task-game-box-content-sync-v1";
 const OWNER_KEY = "task-game-box-owner-v1";
 const WHEEL_STATE_KEY = "task-game-box-wheel-state-v1";
+const SLOT_STATE_KEY = "task-game-box-slot-state-v1";
 
 
 export const GAME_IDS = ["wheel", "cards", "grid", "dice", "slots", "board"];
@@ -108,6 +110,7 @@ export function buildDefaultData() {
           { label: "次數", poolIds: ["count"] },
           { label: "附加條件", poolIds: ["penalty"] },
         ],
+        ...defaultSlotFruitSettings(),
       },
       board: { poolIds: ["adventure", "truth", "task", "penalty", "exercise"], squareCount: 20 },
     },
@@ -199,6 +202,7 @@ function sanitizeGameSettings(raw) {
             poolIds: sanitizeIdList(reel.poolIds, fallback.poolIds),
           };
         }),
+        ...sanitizeSlotFruitSettings(incoming, base.slots),
       };
       continue;
     }
@@ -553,6 +557,9 @@ export const store = {
           label: String(reel.label ?? current.reels[i]?.label ?? `欄 ${i + 1}`),
           poolIds: [...(reel.poolIds || [])],
         })),
+        holdNudge: patch.holdNudge === undefined ? current.holdNudge : patch.holdNudge,
+        respins: patch.respins === undefined ? current.respins : patch.respins,
+        nudges: patch.nudges === undefined ? current.nudges : patch.nudges,
       };
     } else {
       const merged = { ...current, ...patch };
@@ -642,6 +649,28 @@ export const store = {
 
   clearWheelState() {
     getStorage().removeItem(WHEEL_STATE_KEY);
+  },
+
+  getSlotState() {
+    try {
+      const raw = getStorage().getItem(SLOT_STATE_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  },
+
+  setSlotState(state) {
+    if (!state) {
+      getStorage().removeItem(SLOT_STATE_KEY);
+      return null;
+    }
+    getStorage().setItem(SLOT_STATE_KEY, JSON.stringify(state));
+    return state;
+  },
+
+  clearSlotState() {
+    getStorage().removeItem(SLOT_STATE_KEY);
   },
 
   exportJSON() {

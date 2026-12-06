@@ -16,7 +16,6 @@ import {
   kindOfFile,
   uploadProblem,
   preparePhoto,
-  readVideoInfo,
   formatDuration,
   formatBytes,
   formatAccuracy,
@@ -28,6 +27,7 @@ import {
   VOICE_MAX_MS,
   VOICE_MIN_MS,
 } from "./media.js";
+import { prepareVideo } from "./video-compress.js";
 
 const ICON = (body, size = 24) =>
   `<svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
@@ -304,18 +304,47 @@ export function createChatMedia({ modalRoot, closeModal, toast, getToken, getIde
           if (problem) throw new Error(problem);
           out.push({ kind: "image", blob: prepared.blob, mime: prepared.mime, w: prepared.w, h: prepared.h });
         } else if (kind === "video") {
-          const problem = uploadProblem("video", file.size);
+          const label = picked.length > 1 ? `第 ${picked.indexOf(file) + 1} / ${picked.length} 個` : "";
+          const prepared = await compressWithDialog(file, label);
+          const problem = uploadProblem("video", prepared.blob.size);
           if (problem) throw new Error(problem);
-          const info = await readVideoInfo(file);
-          out.push({ kind: "video", blob: file, mime: baseMime(file.type) || "video/mp4", dur: info.dur, w: info.w, h: info.h });
+          out.push({ kind: "video", blob: prepared.blob, mime: prepared.mime, dur: prepared.dur, w: prepared.w, h: prepared.h });
         } else {
           throw new Error(uploadProblem(null, file.size));
         }
       } catch (err) {
-        toast(err?.message || "這個檔案傳不了", 3200);
+        if (err?.code === "cancelled") toast("已取消", 1400);
+        else toast(err?.message || "這個檔案傳不了", 3600);
       }
     }
     return out;
+  }
+
+  /** 壓縮中 xx% with a cancel button, while a video is squeezed on the phone. */
+  async function compressWithDialog(file, label) {
+    const controller = new AbortController();
+    modalRoot.innerHTML = `
+      <div class="backdrop"></div>
+      <div class="dialog compress-dialog" role="dialog" aria-modal="true" aria-label="壓縮影片">
+        <h3>壓縮影片中${label ? `（${escapeHtml(label)}）` : ""}</h3>
+        <p class="faint">先在手機上壓小再傳，兩分鐘的影片大約 18MB。請停在這個畫面。</p>
+        <div class="compress-bar"><div class="compress-fill" data-compress-fill></div></div>
+        <p class="compress-pct" data-compress-pct>壓縮中 0%</p>
+        <button type="button" class="btn btn-ghost btn-block" data-compress-cancel>取消</button>
+      </div>`;
+    const fill = modalRoot.querySelector("[data-compress-fill]");
+    const pct = modalRoot.querySelector("[data-compress-pct]");
+    modalRoot.querySelector("[data-compress-cancel]").addEventListener("click", () => controller.abort());
+    const paint = (ratio) => {
+      const n = Math.max(0, Math.min(100, Math.round(ratio * 100)));
+      if (fill) fill.style.width = `${n}%`;
+      if (pct) pct.textContent = n >= 100 ? "整理檔案…" : `壓縮中 ${n}%`;
+    };
+    try {
+      return await prepareVideo(file, { onProgress: paint, signal: controller.signal });
+    } finally {
+      closeModal();
+    }
   }
 
   /* ------------------------------------------------------------------ location (one tap, one reading) */

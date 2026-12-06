@@ -16,7 +16,8 @@ assert(kindOfFile({ type: "image/heic", name: "a.heic" }) === "image", "image ki
 assert(kindOfFile({ type: "video/quicktime" }) === "video", "video kind");
 assert(kindOfFile({ type: "", name: "IMG_1.MOV" }) === "video", "video by extension when iOS leaves type empty");
 assert(kindOfFile({ type: "application/pdf", name: "a.pdf" }) === null, "pdf rejected");
-assert(uploadProblem("video", MEDIA_LIMITS.video + 1).includes("20MB"), "oversize video is explained");
+assert(MEDIA_LIMITS.video === 25 * 1024 * 1024 && MEDIA_LIMITS.audio === 20 * 1024 * 1024, "limits: video 25MB, voice 20MB");
+assert(uploadProblem("video", MEDIA_LIMITS.video + 1).includes("25MB") && uploadProblem("audio", MEDIA_LIMITS.audio + 1).includes("20MB"), "oversize clips are explained");
 assert(uploadProblem("image", 1000) === "" && uploadProblem("image", 0) !== "" && uploadProblem(null, 5) !== "", "upload problems");
 assert(JSON.stringify(fitWithin(4000, 3000)) === JSON.stringify({ w: 1600, h: 1200 }), "downscale to 1600");
 assert(JSON.stringify(fitWithin(800, 600)) === JSON.stringify({ w: 800, h: 600 }), "never upscale");

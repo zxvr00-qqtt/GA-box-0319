@@ -4051,3 +4051,9 @@ body.kb-open .chat-compose { padding-bottom: 8px; }
 .loc-log-who { font-weight: 800; }
 .loc-log-row .grow { flex: 1; min-width: 8em; }
 .loc-log-time { width: 100%; font-size: 0.74rem; }
+
+/* 影片壓縮進度 (v35) */
+.compress-dialog p { text-align: left; }
+.compress-bar { height: 8px; margin: 14px 0 8px; border-radius: 99px; overflow: hidden; background: rgba(255, 255, 255, 0.12); }
+.compress-fill { width: 0; height: 100%; border-radius: 99px; background: var(--grad); transition: width 0.25s ease; }
+.compress-pct { margin: 0 0 14px; text-align: center !important; font-weight: 800; font-variant-numeric: tabular-nums; }

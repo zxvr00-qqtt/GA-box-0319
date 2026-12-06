@@ -33,7 +33,7 @@ const PAGE_DEFAULT = 30;
 const PAGE_MAX = 100;
 const SEND_LIMIT_PER_MIN = 30;
 /** Largest upload per kind. The client shrinks photos to ~1600px JPEG first, so 8MB is generous. */
-export const MEDIA_LIMITS = Object.freeze({ image: 8 * 1024 * 1024, video: 20 * 1024 * 1024, audio: 20 * 1024 * 1024 });
+export const MEDIA_LIMITS = Object.freeze({ image: 8 * 1024 * 1024, video: 25 * 1024 * 1024, audio: 20 * 1024 * 1024 });
 export const MEDIA_TYPES = Object.freeze({
   image: ["image/jpeg", "image/png", "image/webp", "image/gif"],
   video: ["video/mp4", "video/quicktime", "video/webm"],
@@ -372,7 +372,9 @@ function mediaKey(convo, id) {
 }
 
 function friendlyLimit(kind) {
-  return kind === "image" ? "這張照片太大了，請換一張。" : "檔案太大了，影片和語音最多 20MB，請錄短一點。";
+  if (kind === "image") return "這張照片太大了，請換一張。";
+  if (kind === "video") return "影片太大了，最多 25MB（壓縮後的 2 分鐘約 18MB），請錄短一點。";
+  return "語音太大了，最多 20MB，請錄短一點。";
 }
 
 /** POST /chat/:convo/media — the bytes go to R2, and one message points at them. */

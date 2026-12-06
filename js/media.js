@@ -3,7 +3,7 @@
  * Pure helpers first (tested in node), then the few browser-only pieces that shrink a photo
  * and read a video's length. Nothing here talks to the network.
  */
-export const MEDIA_LIMITS = Object.freeze({ image: 8 * 1024 * 1024, video: 20 * 1024 * 1024, audio: 20 * 1024 * 1024 });
+export const MEDIA_LIMITS = Object.freeze({ image: 8 * 1024 * 1024, video: 25 * 1024 * 1024, audio: 20 * 1024 * 1024 });
 export const MEDIA_LABELS = Object.freeze({ image: "[照片]", video: "[影片]", audio: "[語音]", location: "[位置]" });
 export const PHOTO_MAX_EDGE = 1600;
 export const PHOTO_QUALITY = 0.82;
@@ -34,7 +34,9 @@ export function uploadProblem(kind, size) {
   if (!kind) return "只能傳照片、影片或語音。";
   if (!size) return "這個檔案是空的。";
   if (size > MEDIA_LIMITS[kind]) {
-    return kind === "image" ? "這張照片太大了，請換一張。" : `檔案太大了（${formatBytes(size)}），影片和語音最多 20MB，請錄短一點。`;
+    if (kind === "image") return "這張照片太大了，請換一張。";
+    if (kind === "video") return `影片壓縮後還有 ${formatBytes(size)}，超過 25MB，請錄短一點（最長 2 分鐘）。`;
+    return `語音太大了（${formatBytes(size)}），最多 20MB，請錄短一點。`;
   }
   return "";
 }

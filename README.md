@@ -66,7 +66,10 @@ D 改完並同步到雲端後：
 
 細節：
 
-- 照片在手機端先縮到最長邊 1600px 再轉 JPEG（順便去掉 EXIF 裡的 GPS）；影片和語音不轉檔，上限 20MB，超過會跳友善的提示。
+- 照片在手機端先縮到最長邊 1600px 再轉 JPEG（順便去掉 EXIF 裡的 GPS）；語音上限 20MB。
+- **影片（v35）先在手機上壓縮再傳**，像 Teams：短邊 540（保持比例和方向）、H.264 約 1.1 Mbps、AAC，MP4，兩分鐘大約 18MB，伺服器上限 25MB。最長 2 分鐘，超過會提示「錄影最長 2 分鐘」。壓縮時有「壓縮中 xx%」和取消鍵。
+  - 做法（`js/video-compress.js`）：優先用 WebCodecs（`VideoEncoder`），影片在背景用 `<video>`＋`requestVideoFrameCallback` 取畫面（起始 2 倍速，掉格就自動放慢），原片的 AAC 聲音直接複製（自帶的小 MP4 讀取器），用 `js/vendor/mp4-muxer.mjs`（MIT）封成 MP4；沒有 WebCodecs 就退到 canvas `captureStream` + `MediaRecorder`（即時，兩分鐘要兩分鐘）；兩個都不行時，原檔 20MB 以下直接傳，否則請她錄短一點。
+  - 本來就是 540p 以下、碼率 1.5 Mbps 以下的 mp4/mov 不重壓。
 - 檔案放在 Cloudflare R2 的 `game-hub-media`（Worker 綁定名稱 `MEDIA`），key 是 `chat/{對話}/{訊息 id}`。只有這個對話的兩個人（帶登入 token）才讀得到，App 用 `Authorization` 標頭抓檔案再轉成 blob 顯示，網址裡不放 token。
 - 訊息列表和舊版看到的預覽文字是「[照片]」「[影片]」「[語音]」「[位置]」；推播仍然只寫「你有新訊息」。
 - 位置卡片存在 `chat_messages.meta`（只有那一次按下去的座標），沒有任何位置歷史表。

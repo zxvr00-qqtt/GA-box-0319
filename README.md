@@ -55,6 +55,29 @@ D 改完並同步到雲端後：
 - VAPID 金鑰存在 Worker secret（`VAPID_PRIVATE_JWK`、`VAPID_PUBLIC`），訂閱存在 D1 的 `push_subs`。
 - iPhone 鍵盤打開時，輸入列會貼著鍵盤（`js/chat-keyboard.js` 依 visualViewport 定位）；輸入框字級 16px，避免 iOS 自動放大。
 
+## 聊天：照片、影片、語音、位置（v34）
+
+輸入列只有四個功能：
+
+- **相機**（輸入框右邊）：直接拍照或錄影後送出（`<input type="file" accept="image/*,video/*" capture>`）。
+- **麥克風**（最右邊）：按住錄音、放開送出，往左滑取消；做出來的是可以播放的語音泡泡，會顯示長度。一有文字，麥克風就換成「送出」。
+- **＋**（輸入框左邊）：打開底部選單，「媒體」從相簿挑照片或影片（可多選），「位置」傳位置。
+- **位置是純發送**：只有在聊天裡按下「位置」那一下，才用 `getCurrentPosition` 取一次，送出一張位置卡片（座標、精確度、時間），點下去開 Apple 地圖或 Google 地圖。沒有 `watchPosition`、沒有背景追蹤、不會自動傳。
+
+細節：
+
+- 照片在手機端先縮到最長邊 1600px 再轉 JPEG（順便去掉 EXIF 裡的 GPS）；影片和語音不轉檔，上限 20MB，超過會跳友善的提示。
+- 檔案放在 Cloudflare R2 的 `game-hub-media`（Worker 綁定名稱 `MEDIA`），key 是 `chat/{對話}/{訊息 id}`。只有這個對話的兩個人（帶登入 token）才讀得到，App 用 `Authorization` 標頭抓檔案再轉成 blob 顯示，網址裡不放 token。
+- 訊息列表和舊版看到的預覽文字是「[照片]」「[影片]」「[語音]」「[位置]」；推播仍然只寫「你有新訊息」。
+- 位置卡片存在 `chat_messages.meta`（只有那一次按下去的座標），沒有任何位置歷史表。
+
+### 位置的詢問與紀錄
+
+- GREACE、MARISA 登入後，App 會先問一次：「要開啟『位置』功能嗎？」說明位置只在她按「位置」時取一次。選「允許」才會觸發系統的定位權限（只問權限，座標丟掉、不送出）；選「不允許」就不碰系統權限。每台裝置只問一次，之後可以在聊天右上角鈴鐺的「位置 → 重新選擇」改。
+- 她的選擇（允許／不允許）、系統那邊的定位權限（已允許／已拒絕…）、時間、裝置，記在 D1 的 `location_consent`（目前狀態）和 `location_consent_log`（歷史，每人最多 100 筆）。
+- D 在首頁的「位置權限紀錄」（`#/location`）看得到兩位的選擇和歷史。**D 看不到即時位置**：App 從來不追蹤，D 只看得到她們自己在聊天按「位置」送出的那幾張卡片。
+- iOS 的網頁分不出「允許一次」和「使用 App 期間」，所以只記「已允許／已拒絕」。
+
 ## 連線對戰（骰鐘吹牛、比大小）
 
 - 兩支手機對戰：D 對 GREACE、D 對 MARISA（GREACE 和 MARISA 不會互打）。從聊天輸入列左邊的 🎲，或骰子遊戲裡的「🎲 連線對戰」發起；邀請會變成聊天室裡的卡片，對方點「加入」再按接受。原本一支手機輪流玩的模式還在。
@@ -64,9 +87,10 @@ D 改完並同步到雲端後：
 
 ## 重新部署 Worker 要注意
 
-- 上傳的模組：`worker/index.js`、`worker/chat.js`、`worker/game.js`（把 `../js/` 的 import 改成 `./`），加上 `js/liar-dice.js`、`js/dice-duel.js`。
-- metadata 用 `keep_bindings: ['secret_text']` 保留所有 secret，綁定列出 `DB`（D1）、`CHAT`（ChatRoom）、`GAME`（GameRoom）。
+- 上傳的模組：`worker/index.js`、`worker/chat.js`、`worker/consent.js`、`worker/game.js`（把 `../js/` 的 import 改成 `./`），加上 `js/liar-dice.js`、`js/dice-duel.js`。
+- metadata 用 `keep_bindings: ['secret_text']` 保留所有 secret，綁定列出 `DB`（D1）、`CHAT`（ChatRoom）、`GAME`（GameRoom）、`MEDIA`（R2 bucket `game-hub-media`）。
 - Durable Object migration 已經做到 `v2`（v1 = ChatRoom，v2 = GameRoom），之後一般部署不要再帶 migrations；新增類別才用 `old_tag: 'v2'`。
+- D1 的 v34 migration（`worker/migrations/0003_media_location.sql`）已經套用過，不要重跑。
 - 不要換 `TOKEN_KEY`（會讓大家都要重新登入）。
 
 ## 雲端（Cloudflare Worker + D1）

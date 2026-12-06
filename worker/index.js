@@ -15,8 +15,9 @@
  * DELETE /wishes/:id              D, or the player who made that wish
  * GET    /content                 legacy, public, frozen copy for app versions before v25
  *
- * Chat and Web Push routes (/chat/*, /push/*) live in chat.js; online dice games
- * (/game/*) in game.js; see the lists there.
+ * Chat, chat media and Web Push routes (/chat/*, /push/*) live in chat.js; online dice
+ * games (/game/*) in game.js; the per-player location choice (/location-consent) in
+ * consent.js; see the lists there.
  *
  * Instead of a token, a request may carry the PIN in an X-Pin header; both are
  * verified here. Failed PINs are rate limited per IP and globally.
@@ -40,6 +41,7 @@ export const PLAYERS = Object.freeze({
 
 import { handleChatRoutes } from "./chat.js";
 import { handleGameRoutes } from "./game.js";
+import { handleConsentRoutes } from "./consent.js";
 export { ChatRoom } from "./chat.js";
 export { GameRoom } from "./game.js";
 
@@ -481,10 +483,13 @@ export default {
       const wishId = /^\/wishes\/([A-Za-z0-9_-]{1,64})$/.exec(path);
       if (wishId && method === "PATCH") return await handleWishPatch(request, env, wishId[1]);
       if (wishId && method === "DELETE") return await handleWishDelete(request, env, wishId[1]);
-      const chat = await handleChatRoutes(request, env, ctx, url, { json, readJsonBody, authenticate, verifyToken, originAllowed });
+      const helpers = { json, readJsonBody, authenticate, verifyToken, originAllowed, corsHeaders };
+      const chat = await handleChatRoutes(request, env, ctx, url, helpers);
       if (chat) return chat;
-      const game = await handleGameRoutes(request, env, ctx, url, { json, readJsonBody, authenticate, verifyToken, originAllowed });
+      const game = await handleGameRoutes(request, env, ctx, url, helpers);
       if (game) return game;
+      const consent = await handleConsentRoutes(request, env, ctx, url, helpers);
+      if (consent) return consent;
       return json(request, { error: "找不到。" }, 404);
     } catch (err) {
       return json(request, { error: "伺服器發生錯誤。" }, 500);

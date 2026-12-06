@@ -22,6 +22,7 @@ import { KUJI_STATE_KEY, kujiStateStore } from "./kuji.js";
 import { createWishViews, wishBannerHtml } from "./wishes-ui.js";
 import { createChatViews } from "./chat-ui.js";
 import { createDuelViews } from "./duel-ui.js";
+import { renderLocationLog } from "./location-consent.js";
 import { chatIdentity } from "./chat.js";
 import { APP_VERSION, versionLabel } from "./version.js";
 import { createServiceWorkerUpdater } from "./sw-update.js";
@@ -69,6 +70,7 @@ function parseRoute() {
   if (parts[0] === "game" && parts[1]) return { name: "game", id: parts[1] === "box" ? "kuji" : parts[1] };
   if (parts[0] === "kuji" && parts[1] === "setup") return { name: "kujiSetup" };
   if (parts[0] === "wishes") return { name: "wishes" };
+  if (parts[0] === "location") return { name: "location" };
   if (parts[0] === "chat") return parts[1] ? { name: "chatConvo", id: parts[1] } : { name: "chat" };
   if (parts[0] === "duel") return parts[1] ? { name: "duelConvo", id: parts[1] } : { name: "duel" };
   if (parts[0] === "pools" && parts[1]) return { name: "pool", id: parts[1] };
@@ -778,6 +780,9 @@ function renderLogin() {
       void refreshWishes();
     })();
     go("/", { replace: true });
+    // A player is asked about location right after logging in (once per install).
+    void chatViews.consent.syncPending();
+    void chatViews.consent.maybePrompt();
   };
 
   keypad.forEach((btn) => {
@@ -852,6 +857,10 @@ function renderHome() {
       <button type="button" class="action-row" data-go="#/pools">
         <span class="action-ico">${iconSvg("pools")}</span>
         <span class="grow"><strong>題庫管理</strong><span>新增、改寫或調整權重</span></span>
+      </button>
+      <button type="button" class="action-row" data-go="#/location">
+        <span class="action-ico">📍</span>
+        <span class="grow"><strong>位置權限紀錄</strong><span>GREACE、MARISA 選了允許還是不允許</span></span>
       </button>
     </section>`
         : ""
@@ -1182,7 +1191,8 @@ function renderGame(id) {
 }
 
 function render() {
-  closeModal();
+  // The location question stays up through background re-renders (e.g. the content auto-update after login).
+  if (!modalRoot.querySelector("[data-loc-allow]")) closeModal();
   chatViews.leave();
   const nextRoute = parseRoute();
   if (nextRoute.name !== "duelConvo") duelViews.leave();
@@ -1213,6 +1223,7 @@ function render() {
   else if (route.name === "betStats") betViews.renderBetStats();
   else if (route.name === "betManage") betViews.renderBetManage();
   else if (route.name === "wishes") wishViews.renderWishes();
+  else if (route.name === "location") renderLocationLog({ view, setChrome, getToken });
   else if (route.name === "chat") chatViews.renderChatIndex();
   else if (route.name === "chatConvo") chatViews.renderConversation(route.id);
   else if (route.name === "duel") duelViews.renderDuelIndex();
@@ -1274,6 +1285,10 @@ function boot() {
   applyScope();
   if (getRole()) chatViews.start();
   render();
+  if (getRole()) {
+    void chatViews.consent.syncPending();
+    void chatViews.consent.maybePrompt();
+  }
   checkRemoteContent({ silent: true });
   void refreshWishes();
 }

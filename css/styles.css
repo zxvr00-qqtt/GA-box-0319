@@ -3874,3 +3874,180 @@ body.kb-open .chat-compose { padding-bottom: 8px; }
   padding-bottom: 4px;
 }
 .settings-reload .app-version { margin-top: 16px; }
+
+/* ---------- 聊天：＋、相機、麥克風、媒體、位置 (v34) ---------- */
+.chat-compose { gap: 6px; }
+.chat-compose .chat-game-btn { width: 38px; height: 38px; font-size: 1.15rem; }
+.chat-plus,
+.chat-icon-btn {
+  flex-shrink: 0;
+  width: 38px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-3);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.chat-plus {
+  width: 38px;
+  height: 38px;
+  align-self: flex-end;
+  margin-bottom: 3px;
+  border-radius: 50%;
+  background: var(--accent-3);
+  color: #120a1c;
+}
+.chat-plus:active,
+.chat-icon-btn:active { transform: scale(0.92); }
+.chat-icon-btn[hidden],
+.chat-send[hidden] { display: none; }
+.chat-mic {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.chat-mic.is-recording { color: var(--danger); transform: scale(1.22); }
+.chat-rec {
+  position: absolute;
+  left: max(12px, var(--safe-l));
+  right: max(12px, var(--safe-r));
+  bottom: 100%;
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 16px;
+  background: #1b1324;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4), inset 0 0 0 1px var(--line);
+}
+.chat-rec[hidden] { display: none; }
+.chat-rec.is-cancel { background: #3a1420; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4), inset 0 0 0 1px var(--danger); }
+.chat-rec .faint { margin-left: auto; font-size: 0.78rem; }
+.chat-rec-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--danger); animation: rec-blink 1s ease-in-out infinite; }
+@keyframes rec-blink { 50% { opacity: 0.25; } }
+
+.chat-plus-sheet { padding-top: 10px; }
+.plus-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 14px 4px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 1.05rem;
+  text-align: left;
+  cursor: pointer;
+}
+.plus-row + .plus-row { border-top: 1px solid var(--line); }
+.plus-ico { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: rgba(129, 140, 248, 0.16); color: var(--accent-3); }
+
+.chat-bubble.chat-media { padding: 4px; line-height: 0; }
+.is-mine .chat-bubble.chat-media { background: var(--grad); }
+.chat-frame {
+  position: relative;
+  display: block;
+  width: min(240px, 62vw);
+  aspect-ratio: var(--ar, 1.333);
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #0d0814;
+  color: var(--muted);
+  cursor: pointer;
+}
+.chat-frame img,
+.chat-frame video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.chat-frame video { object-fit: contain; background: #000; }
+.chat-frame img[hidden] { display: none; }
+.chat-frame-state { position: absolute; inset: 0; display: grid; place-items: center; font-size: 0.8rem; line-height: 1.3; padding: 8px; text-align: center; }
+.chat-frame-state[hidden] { display: none; }
+.chat-frame.is-video { cursor: default; background: linear-gradient(160deg, #2a1c3b, #120a1c); }
+.chat-video-play {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  border: 0;
+  background: none;
+  color: #fff;
+  font: inherit;
+  font-size: 0.82rem;
+  line-height: 1.3;
+  cursor: pointer;
+}
+.chat-video-play svg { width: 54px; height: 54px; padding: 14px; border-radius: 50%; background: rgba(255, 255, 255, 0.18); }
+.chat-video-play:disabled { opacity: 0.7; }
+
+.chat-bubble.chat-voice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 210px;
+  padding: 8px 14px 8px 8px;
+  line-height: 1;
+}
+.chat-voice-btn {
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  background: var(--grad);
+  color: #1a0b16;
+}
+.is-mine .chat-voice-btn { background: #1a0b16; color: #fff; }
+.chat-voice-bar { position: relative; flex: 1; height: 5px; border-radius: 99px; background: rgba(255, 255, 255, 0.16); overflow: hidden; }
+.is-mine .chat-voice-bar { background: rgba(26, 11, 22, 0.25); }
+.chat-voice-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 99px; background: var(--accent); }
+.is-mine .chat-voice-fill { background: #1a0b16; }
+.chat-voice-time { font-size: 0.82rem; font-variant-numeric: tabular-nums; min-width: 2.4em; text-align: right; }
+
+.chat-bubble.chat-loc { padding: 8px 10px 6px; width: min(292px, 76vw); white-space: normal; }
+.is-mine .chat-bubble.chat-loc { background: var(--bg-card); color: var(--text); box-shadow: inset 0 0 0 1px rgba(255, 95, 168, 0.45); }
+.chat-loc-main { display: flex; align-items: center; gap: 10px; color: inherit; text-decoration: none; }
+.chat-loc-pin { flex-shrink: 0; width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: rgba(255, 95, 168, 0.16); color: var(--accent); }
+.chat-loc-text { display: grid; gap: 1px; flex: 1; min-width: 0; }
+.chat-loc-text strong { font-size: 0.95rem; }
+.chat-loc-text span { color: var(--muted); font-size: 0.74rem; line-height: 1.35; }
+.chat-loc-text span + span { white-space: nowrap; }
+.chat-loc .chat-card-btn { padding: 6px 11px; font-size: 0.78rem; }
+.chat-loc-alt { display: block; margin-top: 6px; text-align: center; color: var(--muted); font-size: 0.72rem; text-decoration: underline; }
+
+.chat-viewer { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; background: rgba(0, 0, 0, 0.94); }
+.chat-viewer img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.chat-viewer-close { position: absolute; top: calc(12px + var(--safe-t)); right: 14px; width: 40px; height: 40px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.16); color: #fff; font-size: 1.1rem; cursor: pointer; }
+
+/* 位置權限：玩家的提問與 D 的紀錄 */
+.loc-points { margin: 10px 0 12px; padding-left: 1.15em; color: var(--muted); font-size: 0.88rem; line-height: 1.6; text-align: left; }
+.loc-dialog p { text-align: left; }
+.loc-status { min-height: 1.3em; margin: 10px 0 0; text-align: center !important; font-size: 0.82rem; }
+.loc-setting .btn { flex-shrink: 0; }
+.loc-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0 18px; }
+.loc-card { padding: 12px; border-radius: 16px; background: var(--bg-card); box-shadow: inset 0 0 0 1px var(--line); }
+.loc-card h3 { margin: 0 0 6px; font-size: 0.95rem; }
+.loc-card p { margin: 3px 0; font-size: 0.78rem; }
+.loc-choice { display: inline-block; margin: 0; padding: 2px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 800; }
+.loc-choice.is-allow { background: rgba(74, 222, 128, 0.16); color: var(--good); }
+.loc-choice.is-deny { background: rgba(251, 113, 133, 0.16); color: var(--danger); }
+.loc-choice.is-none { background: rgba(255, 255, 255, 0.08); color: var(--muted); }
+.loc-log-title { margin: 6px 0 8px; font-size: 0.95rem; }
+.loc-log { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.loc-log-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 10px 12px; border-radius: 14px; background: var(--bg-card); box-shadow: inset 0 0 0 1px var(--line); font-size: 0.82rem; }
+.loc-log-who { font-weight: 800; }
+.loc-log-row .grow { flex: 1; min-width: 8em; }
+.loc-log-time { width: 100%; font-size: 0.74rem; }

@@ -127,7 +127,7 @@ throwsStatus(() => createInvite(null, { convo: "greace", by: "D", kind: "poker",
 /* ---------------- Durable Object + routes ---------------- */
 const db = new DatabaseSync(":memory:");
 for (const sql of [
-  "CREATE TABLE chat_messages (id TEXT PRIMARY KEY, convo TEXT NOT NULL, sender TEXT NOT NULL, text TEXT NOT NULL, created_at INTEGER NOT NULL)",
+  "CREATE TABLE chat_messages (id TEXT PRIMARY KEY, convo TEXT NOT NULL, sender TEXT NOT NULL, text TEXT NOT NULL, created_at INTEGER NOT NULL, kind TEXT NOT NULL DEFAULT 'text', meta TEXT)",
   "CREATE TABLE chat_reads (convo TEXT NOT NULL, reader TEXT NOT NULL, last_read_at INTEGER NOT NULL, PRIMARY KEY (convo, reader))",
   "CREATE TABLE push_subs (endpoint TEXT PRIMARY KEY, identity TEXT NOT NULL, p256dh TEXT, auth TEXT, created_at INTEGER NOT NULL, last_status INTEGER, last_at INTEGER)",
   "CREATE TABLE content (id TEXT PRIMARY KEY, version INTEGER, published_at INTEGER, doc TEXT)",

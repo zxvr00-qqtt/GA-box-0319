@@ -18,7 +18,10 @@ import {
   cleanChatText,
   MAX_CHAT_TEXT,
 } from "./chat.js";
-import { listConvos, listMessages, sendMessage, markRead, pushTest } from "./chat-api.js";
+import { listConvos, listMessages, sendMessage, sendLocation, uploadMedia, markRead, pushTest } from "./chat-api.js";
+import { createChatMedia, PLUS_ICON, CAMERA_ICON, MIC_ICON } from "./chat-media-ui.js";
+import { createLocationConsent, isConsentPlayer } from "./location-consent.js";
+import { MEDIA_LABELS } from "./media.js";
 import { createChatLive } from "./chat-live.js";
 import { attachComposeToViewport } from "./chat-keyboard.js";
 import { parseChatGameText, DUEL_KIND_NAMES } from "./duel.js";
@@ -33,6 +36,8 @@ const UNREAD_KEY = "task-game-box-chat-unread-v1";
 
 export function createChatViews({ view, setChrome, go, toast, modalRoot, closeModal, getIdentity, getToken, currentRoute }) {
   const live = createChatLive();
+  const consent = createLocationConsent({ modalRoot, getIdentity, getToken, toast, closeModal });
+  const media = createChatMedia({ modalRoot, closeModal, toast, getToken, getIdentity, consent });
   const summary = new Map(); // convo -> { unread, last, myReadAt, peerReadAt }
   const threads = new Map(); // convo -> { messages, hasMore, myReadAt, peerReadAt, loaded }
   const unreadListeners = new Set();
@@ -40,6 +45,7 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
   let renderToken = 0;
   let readTimer = 0;
   let detachKeyboard = null;
+  let detachExtras = null;
 
   /* ---------- unread ---------- */
   function cachedUnread() {
@@ -140,6 +146,7 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
     summary.clear();
     threads.clear();
     openConvo = null;
+    media.clear();
   }
 
   /* ---------- home banner ---------- */
@@ -188,6 +195,14 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
         }</p>
         ${supported ? "" : `<p class="faint">這個瀏覽器目前不支援通知。</p>`}
         <p class="faint" data-notify-status></p>
+        ${
+          isConsentPlayer(identity)
+            ? `<div class="toggle-row loc-setting">
+          <span class="grow"><strong>位置</strong><span class="faint">目前：${escapeHtml(consent.currentSummary(identity))}。只有你在聊天按「位置」時才會取得一次。</span></span>
+          <button type="button" class="btn btn-ghost" data-loc-change>重新選擇</button>
+        </div>`
+            : ""
+        }
         <div class="stack">
           <button type="button" class="btn btn-ghost btn-block" data-notify-test ${on ? "" : "hidden"}>傳一則測試通知給自己</button>
           <button type="button" class="btn btn-ghost btn-block" data-close>關閉</button>
@@ -197,6 +212,10 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
     const toggle = modalRoot.querySelector("[data-notify-toggle]");
     const testBtn = modalRoot.querySelector("[data-notify-test]");
     modalRoot.querySelectorAll("[data-close]").forEach((el) => el.addEventListener("click", closeModal));
+    modalRoot.querySelector("[data-loc-change]")?.addEventListener("click", () => {
+      closeModal();
+      consent.maybePrompt({ force: true });
+    });
     toggle.addEventListener("change", async () => {
       toggle.disabled = true;
       status.textContent = toggle.checked ? "開啟中…" : "關閉中…";
@@ -298,14 +317,16 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
       : msg.pending
         ? `<span class="faint">傳送中…</span>`
         : `<span class="faint">${escapeHtml(formatChatTime(msg.createdAt))}</span>${msg.id === readId ? `<span class="chat-read">已讀</span>` : ""}`;
-    const game = parseChatGameText(msg.text);
-    const bubble =
-      game?.type === "invite"
+    const isMedia = ["image", "video", "audio", "location"].includes(msg.kind);
+    const game = isMedia ? null : parseChatGameText(msg.text);
+    const bubble = isMedia
+      ? media.mediaBubble(msg, mine)
+      : game?.type === "invite"
         ? `<div class="chat-bubble chat-card"><span class="chat-card-icon">🎲</span><span class="chat-card-text"><strong>${escapeHtml(mine ? "你發出對戰邀請" : `${nameOf(msg.sender)} 邀請你對戰`)}</strong><span>${escapeHtml(DUEL_KIND_NAMES[game.kind])}・兩支手機連線</span></span><button type="button" class="chat-card-btn" data-duel-go>${mine ? "查看" : "加入"}</button></div>`
         : game?.type === "result"
           ? `<div class="chat-bubble chat-game-line" data-duel-go role="button" tabindex="0">${escapeHtml(msg.text)}</div>`
           : `<div class="chat-bubble">${escapeHtml(msg.text)}</div>`;
-    return `<li class="chat-msg ${mine ? "is-mine" : "is-theirs"}${game ? " is-game" : ""}${msg.pending ? " is-pending" : ""}${msg.failed ? " is-failed" : ""}" data-id="${escapeHtml(msg.id)}">
+    return `<li class="chat-msg ${mine ? "is-mine" : "is-theirs"}${game ? " is-game" : ""}${isMedia ? ` is-media is-${msg.kind}` : ""}${msg.pending ? " is-pending" : ""}${msg.failed ? " is-failed" : ""}" data-id="${escapeHtml(msg.id)}">
       ${bubble}
       <div class="chat-meta">${state}</div>
     </li>`;
@@ -333,6 +354,7 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
     if (more) more.hidden = !thread.hasMore;
     list.querySelectorAll("[data-retry]").forEach((btn) => btn.addEventListener("click", () => resend(btn.dataset.retry)));
     list.querySelectorAll("[data-duel-go]").forEach((el) => el.addEventListener("click", () => go(`/duel/${openConvo}`)));
+    media.hydrate(list, openConvo, thread.messages);
     if (keepOffset != null) {
       const doc = document.scrollingElement || document.documentElement;
       doc.scrollTop = doc.scrollHeight - keepOffset;
@@ -415,9 +437,22 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
     }, 350);
   }
 
+  /** Send one message of any kind: plain text, a location card, or an uploaded photo / video / voice. */
+  async function transmit(convo, msg) {
+    if (msg.kind === "location") return sendLocation({ token: getToken(), convo, id: msg.id, loc: msg.loc });
+    if (msg.kind === "image" || msg.kind === "video" || msg.kind === "audio") {
+      const payload = media.payloadOf(msg.id);
+      if (!payload) throw new Error("這個檔案已經找不到了，請重新選一次。");
+      const saved = await uploadMedia({ token: getToken(), convo, id: msg.id, kind: payload.kind, blob: payload.blob, mime: payload.mime, dur: payload.dur, w: payload.w, h: payload.h });
+      media.settle(msg.id);
+      return saved;
+    }
+    return sendMessage({ token: getToken(), convo, id: msg.id, text: msg.text });
+  }
+
   async function deliver(convo, msg) {
     try {
-      const saved = await sendMessage({ token: getToken(), convo, id: msg.id, text: msg.text });
+      const saved = await transmit(convo, msg);
       const thread = threads.get(convo);
       if (thread) thread.messages = mergeMessages(thread.messages.filter((m) => m.id !== msg.id), [saved]);
       const sum = summary.get(convo);
@@ -428,6 +463,47 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
       toast(err?.message || "沒送出", 2400);
     }
     if (openConvo === convo) paintThread({ stick: true });
+  }
+
+  /** Show a media or location message right away (dimmed, 「傳送中…」) and send it. */
+  function queueExtra(convo, fields) {
+    const msg = { id: makeMessageId(), convo, sender: getIdentity(), createdAt: Date.now(), pending: true, ...fields };
+    const thread = threads.get(convo) || { messages: [], hasMore: false, myReadAt: 0, peerReadAt: 0, loaded: true };
+    thread.messages = mergeMessages(thread.messages, [msg]);
+    threads.set(convo, thread);
+    haptic(6);
+    if (openConvo === convo) {
+      paintThread();
+      toBottom();
+      window.setTimeout(toBottom, 80);
+    }
+    return deliver(convo, msg);
+  }
+
+  function sendMediaPayload(convo, payload) {
+    const id = makeMessageId();
+    // The id is chosen here so the sender's own copy (a blob: URL) is found again when the saved message replaces this one.
+    media.remember(id, payload);
+    const msg = {
+      id,
+      convo,
+      sender: getIdentity(),
+      text: MEDIA_LABELS[payload.kind],
+      createdAt: Date.now(),
+      pending: true,
+      kind: payload.kind,
+      media: { mime: payload.mime, size: payload.blob.size, dur: payload.dur, w: payload.w, h: payload.h },
+    };
+    const thread = threads.get(convo) || { messages: [], hasMore: false, myReadAt: 0, peerReadAt: 0, loaded: true };
+    thread.messages = mergeMessages(thread.messages, [msg]);
+    threads.set(convo, thread);
+    haptic(6);
+    if (openConvo === convo) {
+      paintThread();
+      toBottom();
+      window.setTimeout(toBottom, 80);
+    }
+    return deliver(convo, msg);
   }
 
   function resend(id) {
@@ -457,15 +533,27 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
         <ul class="chat-thread" data-chat-thread></ul>
       </section>
       <form class="chat-compose" data-chat-compose>
+        <div class="chat-rec" data-chat-rec hidden role="status"><span class="chat-rec-dot"></span><strong>錄音中 <span data-rec-time>0:00</span></strong><span class="faint" data-rec-hint>往左滑取消，放開送出</span></div>
+        <button type="button" class="chat-plus" data-chat-plus aria-label="更多" title="更多">${PLUS_ICON}</button>
         <button type="button" class="chat-game-btn" data-chat-game aria-label="邀請對戰" title="邀請對戰">🎲</button>
         <textarea rows="1" maxlength="${MAX_CHAT_TEXT}" placeholder="輸入訊息" aria-label="輸入訊息"></textarea>
-        <button type="submit" class="chat-send" aria-label="送出">送出</button>
+        <button type="button" class="chat-icon-btn chat-cam" data-chat-camera aria-label="相機" title="相機">${CAMERA_ICON}</button>
+        <button type="button" class="chat-icon-btn chat-mic" data-chat-mic aria-label="按住錄音" title="按住錄音，放開送出">${MIC_ICON}</button>
+        <button type="submit" class="chat-send" aria-label="送出" hidden>送出</button>
+        <input type="file" accept="image/*,video/*" capture="environment" data-chat-camera-input hidden />
+        <input type="file" accept="image/*,video/*" multiple data-chat-album-input hidden />
       </form>`;
     const form = view.querySelector("[data-chat-compose]");
     const area = form.querySelector("textarea");
+    const sendBtn = form.querySelector(".chat-send");
+    const micBtn = form.querySelector("[data-chat-mic]");
     const fit = () => {
       area.style.height = "auto";
       area.style.height = `${Math.min(120, area.scrollHeight)}px`;
+      // Like other chat apps: the mic turns into 送出 once there is something to send.
+      const hasText = area.value.trim().length > 0;
+      sendBtn.hidden = !hasText;
+      micBtn.hidden = hasText;
     };
     area.addEventListener("input", fit);
     area.addEventListener("keydown", (event) => {
@@ -491,6 +579,11 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
     });
     view.querySelector("[data-chat-more]").addEventListener("click", loadOlder);
     form.querySelector("[data-chat-game]").addEventListener("click", () => go(`/duel/${convo}`));
+    detachExtras?.();
+    detachExtras = media.bindCompose(form, {
+      onMedia: (payload) => sendMediaPayload(convo, payload),
+      onLocation: (loc) => queueExtra(convo, { text: MEDIA_LABELS.location, kind: "location", loc }),
+    });
     detachKeyboard?.();
     detachKeyboard = attachComposeToViewport(form, {
       onOpen: () => {
@@ -515,6 +608,8 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
   /** Called by the app on every route change so it knows whether a chat is on screen. */
   function leave() {
     openConvo = null;
+    detachExtras?.();
+    detachExtras = null;
     detachKeyboard?.();
     detachKeyboard = null;
     document.body.classList.remove("is-chat");
@@ -525,5 +620,5 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
     }
   }
 
-  return { renderChatIndex, renderConversation, leave, start, stop, refreshSummary, bannerHtml, unreadTotal, onUnreadChange, openNotifySettings, live };
+  return { renderChatIndex, renderConversation, leave, start, stop, refreshSummary, bannerHtml, unreadTotal, onUnreadChange, openNotifySettings, live, consent };
 }

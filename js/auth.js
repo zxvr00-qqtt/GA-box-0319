@@ -20,7 +20,7 @@ export const PLAYERS = Object.freeze([
 
 export const PLAYER_IDS = Object.freeze(PLAYERS.map((player) => player.id));
 
-const OWNER_ROUTES = new Set(["pools", "pool", "betManage", "kujiSetup"]);
+const OWNER_ROUTES = new Set(["pools", "pool", "betManage", "kujiSetup", "location"]);
 const MITIVE_ROUTES = new Set(["home", "game", "history", "bets", "bet", "betNew", "betStats", "wishes", "chat", "chatConvo", "duel", "duelConvo"]);
 
 function getStorage() {

@@ -8,7 +8,9 @@
  *
  * GET    /chat/convos                      conversations you may open, with unread counts
  * GET    /chat/:convo/messages?before=&limit=   newest first page, oldest first in the list
- * POST   /chat/:convo/messages             { id?, text }
+ * POST   /chat/:convo/messages             { id?, text }  or  { id?, kind: "location", loc: { lat, lng, acc?, at? } }
+ * POST   /chat/:convo/media?id=&kind=&dur=&w=&h=   raw bytes (image / video / audio) -> R2 + a message
+ * GET    /chat/:convo/media/:id            the stored bytes, for the two people in that conversation only
  * POST   /chat/:convo/read                 { at }  you have read everything up to `at`
  * GET    /chat/:convo/ws?token=            WebSocket upgrade (browsers cannot send headers)
  * GET    /push/key                         VAPID public key
@@ -17,7 +19,12 @@
  * POST   /push/test                        send a test notification to your own devices
  *
  * Pushes carry no payload: the service worker always shows 「你有新訊息」, so no
- * message text ever leaves Cloudflare for a push service.
+ * message text ever leaves Cloudflare for a push service. Media and location messages
+ * store a short label as their text ([照片] [影片] [語音] [位置]), which is what the
+ * conversation list and older app versions show.
+ *
+ * Location is send-only: a location message exists only because its sender tapped 位置
+ * and sent one position. Nothing here (or anywhere) tracks anyone.
  */
 
 export const CHAT_CONVOS = Object.freeze(["greace", "marisa"]);
@@ -25,6 +32,15 @@ export const MAX_CHAT_TEXT = 1000;
 const PAGE_DEFAULT = 30;
 const PAGE_MAX = 100;
 const SEND_LIMIT_PER_MIN = 30;
+/** Largest upload per kind. The client shrinks photos to ~1600px JPEG first, so 8MB is generous. */
+export const MEDIA_LIMITS = Object.freeze({ image: 8 * 1024 * 1024, video: 20 * 1024 * 1024, audio: 20 * 1024 * 1024 });
+export const MEDIA_TYPES = Object.freeze({
+  image: ["image/jpeg", "image/png", "image/webp", "image/gif"],
+  video: ["video/mp4", "video/quicktime", "video/webm"],
+  audio: ["audio/mp4", "audio/x-m4a", "audio/m4a", "audio/aac", "audio/mpeg", "audio/webm", "audio/ogg"],
+});
+export const MEDIA_LABELS = Object.freeze({ image: "[照片]", video: "[影片]", audio: "[語音]", location: "[位置]" });
+const MEDIA_ID = /^[A-Za-z0-9_-]{6,64}$/;
 /** A socket counts as "here" if it pinged within this window (the client pings every 25 s). */
 export const ONLINE_WINDOW_MS = 70 * 1000;
 const VAPID_SUBJECT = "https://zxvr00-qqtt.github.io/GA-box-0319/";
@@ -47,8 +63,42 @@ export function peerOf(identity, convo) {
   return identity === "D" ? convo : "D";
 }
 
-function msgOut(row) {
-  return { id: row.id, convo: row.convo, sender: row.sender, text: row.text, createdAt: row.created_at };
+export function msgOut(row) {
+  const out = { id: row.id, convo: row.convo, sender: row.sender, text: row.text, createdAt: row.created_at };
+  const kind = row.kind || "text";
+  if (kind !== "text") {
+    let meta = null;
+    try {
+      meta = row.meta ? JSON.parse(row.meta) : null;
+    } catch {
+      meta = null;
+    }
+    out.kind = kind;
+    if (kind === "location") out.loc = meta;
+    else out.media = meta;
+  }
+  return out;
+}
+
+function clampInt(value, min, max) {
+  const n = Math.round(Number(value));
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : null;
+}
+
+/** A location is two real coordinates, optionally an accuracy in metres and the time it was read. */
+export function cleanLocation(loc, now = Date.now()) {
+  const lat = Number(loc?.lat);
+  const lng = Number(loc?.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  const acc = loc?.acc == null ? null : clampInt(loc.acc, 0, 1000000);
+  const readAt = Number(loc?.at);
+  const at = Number.isFinite(readAt) && Math.abs(readAt - now) < 24 * 3600 * 1000 ? Math.round(readAt) : now;
+  return { lat: Math.round(lat * 1e6) / 1e6, lng: Math.round(lng * 1e6) / 1e6, acc, at };
+}
+
+/** "audio/webm;codecs=opus" -> "audio/webm" */
+export function baseMime(type) {
+  return String(type || "").split(";")[0].trim().toLowerCase();
 }
 
 function b64url(bytes) {
@@ -286,9 +336,19 @@ async function markRead(env, convo, reader, at) {
 async function handleSend(request, env, h, identity, convo, ctx) {
   const parsed = await h.readJsonBody(request);
   if (parsed.error) return h.json(request, { error: parsed.error }, parsed.status);
-  const text = String(parsed.body?.text ?? "").trim();
-  if (!text) return h.json(request, { error: "訊息不能是空的。" }, 400);
-  if (text.length > MAX_CHAT_TEXT) return h.json(request, { error: `訊息最多 ${MAX_CHAT_TEXT} 個字。` }, 400);
+  const wantedKind = parsed.body?.kind == null ? "text" : String(parsed.body.kind);
+  if (wantedKind !== "text" && wantedKind !== "location") return h.json(request, { error: "照片、影片和語音要用上傳的方式傳送。" }, 400);
+  let text = String(parsed.body?.text ?? "").trim();
+  let meta = null;
+  if (wantedKind === "location") {
+    const loc = cleanLocation(parsed.body?.loc);
+    if (!loc) return h.json(request, { error: "位置資料不正確。" }, 400);
+    meta = loc;
+    text = MEDIA_LABELS.location;
+  } else {
+    if (!text) return h.json(request, { error: "訊息不能是空的。" }, 400);
+    if (text.length > MAX_CHAT_TEXT) return h.json(request, { error: `訊息最多 ${MAX_CHAT_TEXT} 個字。` }, 400);
+  }
   const rawId = String(parsed.body?.id || "");
   const id = /^[A-Za-z0-9_-]{6,64}$/.test(rawId) ? rawId : `m_${Date.now().toString(36)}${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`;
 
@@ -301,8 +361,88 @@ async function handleSend(request, env, h, identity, convo, ctx) {
   const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM chat_messages WHERE sender = ? AND created_at > ?").bind(identity, now - 60 * 1000).first();
   if (recent && recent.n >= SEND_LIMIT_PER_MIN) return h.json(request, { error: "訊息傳太快了，稍等一下。", retryAfter: 60 }, 429);
 
-  const { message, delivery } = await postChatMessage(env, ctx, { id, convo, sender: identity, text, now });
+  const { message, delivery } = await postChatMessage(env, ctx, { id, convo, sender: identity, text, now, kind: wantedKind, meta });
   return h.json(request, { ok: true, message, ...(delivery ? { delivery } : {}) }, 201);
+}
+
+/* ---------------------------------------------------------------- media */
+
+function mediaKey(convo, id) {
+  return `chat/${convo}/${id}`;
+}
+
+function friendlyLimit(kind) {
+  return kind === "image" ? "這張照片太大了，請換一張。" : "檔案太大了，影片和語音最多 20MB，請錄短一點。";
+}
+
+/** POST /chat/:convo/media — the bytes go to R2, and one message points at them. */
+async function handleMediaUpload(request, env, h, identity, convo, url, ctx) {
+  if (!env.MEDIA) return h.json(request, { error: "傳照片、影片和語音的功能還沒有啟用。" }, 503);
+  const kind = String(url.searchParams.get("kind") || "");
+  if (!MEDIA_TYPES[kind]) return h.json(request, { error: "不支援這種檔案。" }, 400);
+  const mime = baseMime(request.headers.get("Content-Type"));
+  if (!MEDIA_TYPES[kind].includes(mime)) return h.json(request, { error: "不支援這種檔案格式。" }, 415);
+  const length = Number(request.headers.get("Content-Length"));
+  if (!Number.isFinite(length) || length <= 0) return h.json(request, { error: "檔案是空的。" }, 400);
+  if (length > MEDIA_LIMITS[kind]) return h.json(request, { error: friendlyLimit(kind) }, 413);
+
+  const rawId = String(url.searchParams.get("id") || "");
+  const id = MEDIA_ID.test(rawId) ? rawId : `m_${Date.now().toString(36)}${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`;
+  const existing = await env.DB.prepare("SELECT * FROM chat_messages WHERE id = ?").bind(id).first();
+  if (existing) {
+    if (existing.sender !== identity || existing.convo !== convo) return h.json(request, { error: "訊息編號重複。" }, 409);
+    return h.json(request, { ok: true, existed: true, message: msgOut(existing) });
+  }
+  const now = Date.now();
+  const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM chat_messages WHERE sender = ? AND created_at > ?").bind(identity, now - 60 * 1000).first();
+  if (recent && recent.n >= SEND_LIMIT_PER_MIN) return h.json(request, { error: "訊息傳太快了，稍等一下。", retryAfter: 60 }, 429);
+
+  const key = mediaKey(convo, id);
+  let stored;
+  try {
+    stored = await env.MEDIA.put(key, request.body, { httpMetadata: { contentType: mime }, customMetadata: { sender: identity, kind } });
+  } catch {
+    return h.json(request, { error: "上傳失敗，請再試一次。" }, 502);
+  }
+  const size = Number(stored?.size ?? length);
+  if (size > MEDIA_LIMITS[kind]) {
+    await env.MEDIA.delete(key).catch(() => {});
+    return h.json(request, { error: friendlyLimit(kind) }, 413);
+  }
+  const meta = { mime, size };
+  const dur = clampInt(url.searchParams.get("dur"), 0, 6 * 3600 * 1000);
+  const w = clampInt(url.searchParams.get("w"), 1, 20000);
+  const hh = clampInt(url.searchParams.get("h"), 1, 20000);
+  if (dur != null && kind !== "image") meta.dur = dur;
+  if (w != null && hh != null && kind !== "audio") {
+    meta.w = w;
+    meta.h = hh;
+  }
+  const { message, delivery } = await postChatMessage(env, ctx, { id, convo, sender: identity, text: MEDIA_LABELS[kind], now, kind, meta });
+  return h.json(request, { ok: true, message, ...(delivery ? { delivery } : {}) }, 201);
+}
+
+/** GET /chat/:convo/media/:id — only people who may open the conversation get here. */
+async function handleMediaGet(request, env, h, convo, id) {
+  if (!env.MEDIA) return h.json(request, { error: "找不到。" }, 404);
+  const row = await env.DB.prepare("SELECT * FROM chat_messages WHERE id = ? AND convo = ?").bind(id, convo).first();
+  if (!row || !MEDIA_TYPES[row.kind]) return h.json(request, { error: "找不到這個檔案。" }, 404);
+  const object = await env.MEDIA.get(mediaKey(convo, id));
+  if (!object) return h.json(request, { error: "找不到這個檔案。" }, 404);
+  const meta = msgOut(row).media || {};
+  return new Response(object.body, {
+    status: 200,
+    headers: {
+      ...h.corsHeaders(request),
+      "Content-Type": meta.mime || object.httpMetadata?.contentType || "application/octet-stream",
+      "Content-Length": String(object.size),
+      "Cache-Control": "private, max-age=86400",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+      "Content-Disposition": "inline",
+      Vary: "Origin, Authorization",
+    },
+  });
 }
 
 /**
@@ -310,11 +450,14 @@ async function handleSend(request, env, h, identity, convo, ctx) {
  * sockets and push the peer if they are not here. Also used by the dice games for
  * their invite and result lines.
  */
-export async function postChatMessage(env, ctx, { id, convo, sender, text, now = Date.now() }) {
+export async function postChatMessage(env, ctx, { id, convo, sender, text, now = Date.now(), kind = "text", meta = null }) {
   const msgId = id || `m_${now.toString(36)}${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`;
-  await env.DB.prepare("INSERT INTO chat_messages (id, convo, sender, text, created_at) VALUES (?, ?, ?, ?, ?)").bind(msgId, convo, sender, text, now).run();
+  const metaJson = meta ? JSON.stringify(meta) : null;
+  await env.DB.prepare("INSERT INTO chat_messages (id, convo, sender, text, created_at, kind, meta) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .bind(msgId, convo, sender, text, now, kind, metaJson)
+    .run();
   await markRead(env, convo, sender, now);
-  const message = { id: msgId, convo, sender, text, createdAt: now };
+  const message = msgOut({ id: msgId, convo, sender, text, created_at: now, kind, meta: metaJson });
   const peer = peerOf(sender, convo);
   const work = (async () => {
     const online = await notifyRoom(env, convo, { type: "message", message });
@@ -404,6 +547,16 @@ export async function handleChatRoutes(request, env, ctx, url, h) {
   if (path === "/push/test" && method === "POST") {
     const results = await sendPushTo(env, identity);
     return h.json(request, { ok: true, sent: results.length, results });
+  }
+
+  const media = /^\/chat\/([a-z]+)\/media(?:\/([A-Za-z0-9_-]{6,64}))?$/.exec(path);
+  if (media) {
+    const convo = media[1];
+    if (!CHAT_CONVOS.includes(convo)) return h.json(request, { error: "找不到這個對話。" }, 404);
+    if (!canAccessConvo(identity, convo)) return h.json(request, { error: "沒有權限。" }, 403);
+    if (!media[2] && method === "POST") return handleMediaUpload(request, env, h, identity, convo, url, ctx);
+    if (media[2] && method === "GET") return handleMediaGet(request, env, h, convo, media[2]);
+    return h.json(request, { error: "找不到。" }, 404);
   }
 
   const m = /^\/chat\/([a-z]+)\/(messages|read)$/.exec(path);

@@ -1,0 +1,148 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <desc>Original drawing of a pale frosted rocket on a coral-red square, for a games home-screen icon.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ec6d4f"/>
+      <stop offset="28%" stop-color="#eb5747"/>
+      <stop offset="62%" stop-color="#ea4c42"/>
+      <stop offset="100%" stop-color="#ea3b3b"/>
+    </linearGradient>
+    <linearGradient id="body" x1="300" y1="180" x2="860" y2="760" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="40%" stop-color="#fffafa"/>
+      <stop offset="72%" stop-color="#f8d2d0"/>
+      <stop offset="100%" stop-color="#f0b8b5"/>
+    </linearGradient>
+    <linearGradient id="noseBlush" x1="750" y1="255" x2="855" y2="180" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f0c8c8" stop-opacity="0.08"/>
+      <stop offset="20%" stop-color="#e8b0b0" stop-opacity="0.62"/>
+      <stop offset="65%" stop-color="#e59898" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#e08886"/>
+    </linearGradient>
+    <linearGradient id="finL" x1="170" y1="340" x2="500" y2="620" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fffefb"/>
+      <stop offset="40%" stop-color="#fbe8e2"/>
+      <stop offset="100%" stop-color="#f5d0c8"/>
+    </linearGradient>
+    <linearGradient id="finR" x1="430" y1="550" x2="680" y2="880" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fff8f8"/>
+      <stop offset="45%" stop-color="#f6d0d2"/>
+      <stop offset="100%" stop-color="#ebb8bc"/>
+    </linearGradient>
+    <radialGradient id="flame" cx="285" cy="715" r="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fff4f5"/>
+      <stop offset="45%" stop-color="#f6c6ca"/>
+      <stop offset="100%" stop-color="#f09aa0"/>
+    </radialGradient>
+    <radialGradient id="port" cx="640" cy="318" r="66" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f07870"/>
+      <stop offset="70%" stop-color="#eb504b"/>
+      <stop offset="100%" stop-color="#e44844"/>
+    </radialGradient>
+    <filter id="cast" x="-40%" y="-40%" width="180%" height="180%">
+      <feDropShadow dx="4" dy="14" stdDeviation="10" flood-color="#8a2018" flood-opacity="0.16"/>
+    </filter>
+    <filter id="castSm" x="-40%" y="-40%" width="180%" height="180%">
+      <feDropShadow dx="2" dy="10" stdDeviation="8" flood-color="#8a2018" flood-opacity="0.12"/>
+    </filter>
+    <path id="bodyPath" d="
+M 838,192
+C 856,222 856,262 842,312
+C 822,380 778,445 728,508
+C 676,572 616,630 548,664
+C 498,692 440,705 398,682
+C 348,656 340,608 356,550
+C 374,488 414,426 468,370
+C 526,310 604,248 680,214
+C 738,188 796,172 822,178
+C 834,182 840,184 844,188 Z
+"/>
+    <clipPath id="bodyClip"><use href="#bodyPath"/></clipPath>
+  </defs>
+
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+
+  <g filter="url(#castSm)">
+    <path fill="url(#flame)" d="
+M 275,632
+C 330,626 368,658 382,715
+C 394,760 386,802 358,824
+C 338,840 312,854 288,845
+C 272,838 266,820 258,798
+C 248,772 228,762 198,756
+C 176,750 164,742 168,734
+C 172,724 188,708 214,682
+C 236,660 252,640 275,632 Z
+"/>
+  </g>
+  <path fill="none" stroke="#ffffff" stroke-width="8" stroke-linejoin="round" opacity="0.40" d="
+M 275,632
+C 330,626 368,658 382,715
+C 394,760 386,802 358,824
+C 338,840 312,854 288,845
+C 272,838 266,820 258,798
+C 248,772 228,762 198,756
+C 176,750 164,742 168,734
+C 172,724 188,708 214,682
+C 236,660 252,640 275,632 Z
+"/>
+  <ellipse cx="290" cy="720" rx="52" ry="42" fill="#ffffff" opacity="0.52" transform="rotate(-20 290 720)"/>
+
+  <g filter="url(#castSm)">
+    <path fill="url(#finL)" d="
+M 500,336
+C 425,318 345,348 255,425
+C 195,485 156,548 158,588
+C 160,618 186,622 220,610
+C 288,586 350,556 400,544
+C 442,534 476,498 500,430
+C 514,388 520,348 500,336 Z
+"/>
+  </g>
+  <path fill="none" stroke="#ffffff" stroke-width="9" stroke-linejoin="round" opacity="0.48" d="
+M 500,336
+C 425,318 345,348 255,425
+C 195,485 156,548 158,588
+C 160,618 186,622 220,610
+C 288,586 350,556 400,544
+C 442,534 476,498 500,430
+C 514,388 520,348 500,336 Z
+"/>
+
+  <g filter="url(#castSm)">
+    <path fill="url(#finR)" d="
+M 680,555
+C 688,612 668,700 622,768
+C 582,824 512,860 435,850
+C 412,844 414,828 432,808
+C 464,766 498,720 526,674
+C 554,630 596,584 648,558
+C 662,550 672,550 680,555 Z
+"/>
+  </g>
+  <path fill="none" stroke="#ffffff" stroke-width="9" stroke-linejoin="round" opacity="0.42" d="
+M 680,555
+C 688,612 668,700 622,768
+C 582,824 512,860 435,850
+C 412,844 414,828 432,808
+C 464,766 498,720 526,674
+C 554,630 596,584 648,558
+C 662,550 672,550 680,555 Z
+"/>
+
+  <use href="#bodyPath" fill="url(#body)" filter="url(#cast)"/>
+  <use href="#bodyPath" fill="none" stroke="#ffffff" stroke-width="12" stroke-linejoin="round" opacity="0.62"/>
+  <ellipse cx="545" cy="360" rx="150" ry="92" fill="#ffffff" opacity="0.36"
+           transform="rotate(-47 545 360)" clip-path="url(#bodyClip)"/>
+  <!-- pink cap after the white rim so the nose stays visibly pink -->
+  <path d="
+M 755,200
+C 798,174 824,176 838,192
+C 856,222 856,262 842,312
+C 834,348 812,362 780,344
+C 748,326 728,248 755,200 Z
+" fill="url(#noseBlush)" clip-path="url(#bodyClip)"/>
+
+  <circle cx="655" cy="338" r="62" fill="url(#port)"/>
+</svg>

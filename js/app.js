@@ -680,7 +680,7 @@ function roleCaption(role) {
 
 function renderLogin() {
   setChrome({
-    title: loginState.role ? "輸入 PIN" : "任務遊戲盒",
+    title: loginState.role ? "輸入 PIN" : "遊戲廳",
     subtitle: loginState.role || "",
     back: Boolean(loginState.role),
   });
@@ -802,7 +802,7 @@ function renderLogin() {
 
 function renderHome() {
   const role = getRole();
-  setChrome({ title: "任務遊戲盒", subtitle: displayName(role) });
+  setChrome({ title: "遊戲廳", subtitle: displayName(role) });
   const meta = store.getContentMeta();
   const versionLine = `目前：第 ${meta.version} 版・${formatPublishedAtDisplay(meta.publishedAt)}`;
   const standalone =

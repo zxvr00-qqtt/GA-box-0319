@@ -1,4 +1,4 @@
-const CACHE = "task-game-box-v31";
+const CACHE = "task-game-box-v32";
 const ASSETS = [
   "./",
   "./index.html",
@@ -130,7 +130,7 @@ self.addEventListener("fetch", (event) => {
 /* New-message notifications. Pushes carry no payload on purpose: the text stays discreet. */
 self.addEventListener("push", (event) => {
   event.waitUntil(
-    self.registration.showNotification("任務遊戲盒", {
+    self.registration.showNotification("遊戲廳", {
       body: "你有新訊息",
       icon: "./icons/icon-192.png",
       badge: "./icons/icon-192.png",

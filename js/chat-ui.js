@@ -196,7 +196,7 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
         ${supported ? "" : `<p class="faint">這個瀏覽器目前不支援通知。</p>`}
         <p class="faint" data-notify-status></p>
         <div class="toggle-row">
-          <span class="grow"><strong>背景圖</strong><span class="faint">從相簿選一張，只套用在你這個人，登入畫面不會變。</span></span>
+          <span class="grow"><strong>聊天背景</strong><span class="faint">只套用在聊天室。還沒選的話會用你的 App 背景。</span></span>
           <button type="button" class="btn btn-ghost" data-wallpaper-open>設定</button>
         </div>
         ${
@@ -218,7 +218,7 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
     modalRoot.querySelectorAll("[data-close]").forEach((el) => el.addEventListener("click", closeModal));
     modalRoot.querySelector("[data-wallpaper-open]")?.addEventListener("click", () => {
       closeModal();
-      openWallpaper?.();
+      openWallpaper?.("chat");
     });
     modalRoot.querySelector("[data-loc-change]")?.addEventListener("click", () => {
       closeModal();

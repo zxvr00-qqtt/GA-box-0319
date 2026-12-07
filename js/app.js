@@ -631,6 +631,7 @@ const wallpaper = createWallpaper({
   modalRoot,
   closeModal,
   toast,
+  currentRoute: () => (getRole() ? parseRoute().name : "login"),
 });
 
 const chatViews = createChatViews({
@@ -643,7 +644,7 @@ const chatViews = createChatViews({
   getIdentity: () => chatIdentity(getRole(), getUserId()),
   getToken,
   currentRoute: () => (getRole() ? parseRoute().name : "login"),
-  openWallpaper: () => wallpaper.openSheet(),
+  openWallpaper: (kind) => wallpaper.openSheet(kind),
 });
 if (typeof window !== "undefined") window.__GAME_HUB_CHAT = chatViews;
 

@@ -1,24 +1,32 @@
 /**
- * Per-person background image for game-hub-api (v36).
+ * Per-person background images for game-hub-api (v37).
  *
- * GET    /wallpaper        the signed-in person's JPEG (404 if they have none)
- * GET    /wallpaper/meta   { has, overlay, blur, w, h, size, updatedAt }
- * PUT    /wallpaper        raw JPEG bytes; ?overlay=&blur=&w=&h=
- * PATCH  /wallpaper        { overlay?, blur? }  keeps the picture, changes the dim/blur
- * DELETE /wallpaper        back to the default background
+ * /wallpaper        App background (home and games)
+ * /wallpaper-chat   chat-room background (falls back to the App one in the client)
+ * GET the JPEG (404 if none), GET /meta, PUT a JPEG, PATCH { overlay, blur }, DELETE.
  *
- * Stored in R2 at wallpaper/{identity}. Only that person can read or write it.
- * Overlay and blur live in the object's custom metadata, so no D1 table is needed.
+ * R2 keys: wallpaper/{identity} and wallpaper-chat/{identity}. Only that person can
+ * read or write them. Overlay and blur live in the object's custom metadata, so no
+ * D1 table is needed.
  */
 export const WALLPAPER_LIMIT = 4 * 1024 * 1024;
 export const WALLPAPER_DEFAULTS = Object.freeze({ overlay: 40, blur: 0 });
 export const WALLPAPER_IDENTITIES = Object.freeze(["D", "greace", "marisa"]);
+export const WALLPAPER_KINDS = Object.freeze({ app: "app", chat: "chat" });
+export const WALLPAPER_PREFIX = Object.freeze({ app: "wallpaper/", chat: "wallpaper-chat/" });
 
-const KEY_PREFIX = "wallpaper/";
 const JPEG = "image/jpeg";
 
-export function wallpaperKey(identity) {
-  return `${KEY_PREFIX}${identity}`;
+/** Parse /wallpaper or /wallpaper-chat, optionally /meta. */
+export function wallpaperPath(pathname) {
+  const m = /^\/wallpaper(?:-(chat))?(\/meta)?$/.exec(pathname);
+  if (!m) return null;
+  return { kind: m[1] ? "chat" : "app", meta: Boolean(m[2]) };
+}
+
+export function wallpaperKey(identity, kind = "app") {
+  const prefix = WALLPAPER_PREFIX[kind] || WALLPAPER_PREFIX.app;
+  return `${prefix}${identity}`;
 }
 
 export function clampOverlay(value, fallback = WALLPAPER_DEFAULTS.overlay) {
@@ -65,8 +73,9 @@ function payloadOf(object, has) {
 }
 
 export async function handleWallpaperRoutes(request, env, ctx, url, h) {
-  const path = url.pathname;
-  if (path !== "/wallpaper" && path !== "/wallpaper/meta") return null;
+  const parsedPath = wallpaperPath(url.pathname);
+  if (!parsedPath) return null;
+  const { kind, meta } = parsedPath;
 
   const auth = await h.authenticate(request, env);
   if (auth.response) return auth.response;
@@ -74,15 +83,15 @@ export async function handleWallpaperRoutes(request, env, ctx, url, h) {
   if (!WALLPAPER_IDENTITIES.includes(identity)) return h.json(request, { error: "請先登入。" }, 401);
   if (!env.MEDIA) return h.json(request, { error: "背景圖功能還沒有啟用。" }, 503);
 
-  const key = wallpaperKey(identity);
+  const key = wallpaperKey(identity, kind);
   const method = request.method;
 
-  if (path === "/wallpaper/meta" && method === "GET") {
+  if (meta && method === "GET") {
     const object = await env.MEDIA.head(key);
     return h.json(request, payloadOf(object, Boolean(object)));
   }
 
-  if (path === "/wallpaper" && method === "GET") {
+  if (!meta && method === "GET") {
     const object = await env.MEDIA.get(key);
     if (!object) return h.json(request, { error: "還沒有設定背景圖。" }, 404);
     const etag = object.httpEtag || object.etag || `"${object.customMetadata?.updatedAt || "0"}-${object.size}"`;
@@ -104,7 +113,7 @@ export async function handleWallpaperRoutes(request, env, ctx, url, h) {
     });
   }
 
-  if (path === "/wallpaper" && method === "PUT") {
+  if (!meta && method === "PUT") {
     const mime = String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
     if (mime !== JPEG) return h.json(request, { error: "請用 JPEG 圖片。" }, 415);
     const length = Number(request.headers.get("Content-Length"));
@@ -132,7 +141,7 @@ export async function handleWallpaperRoutes(request, env, ctx, url, h) {
     return h.json(request, { ok: true, wallpaper: { has: true, overlay, blur, w, h: hh, size, updatedAt } }, 201);
   }
 
-  if (path === "/wallpaper" && method === "PATCH") {
+  if (!meta && method === "PATCH") {
     const parsed = await h.readJsonBody(request);
     if (parsed.error) return h.json(request, { error: parsed.error }, parsed.status);
     const object = await env.MEDIA.head(key);
@@ -154,7 +163,7 @@ export async function handleWallpaperRoutes(request, env, ctx, url, h) {
     return h.json(request, { ok: true, wallpaper: { has: true, overlay, blur, w: prev.w, h: prev.h, size: Number(object.size) || 0, updatedAt } });
   }
 
-  if (path === "/wallpaper" && method === "DELETE") {
+  if (!meta && method === "DELETE") {
     await env.MEDIA.delete(key).catch(() => {});
     return h.json(request, { ok: true, wallpaper: { has: false, ...WALLPAPER_DEFAULTS, w: 0, h: 0, size: 0, updatedAt: 0 } });
   }

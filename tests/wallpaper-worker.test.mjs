@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import worker, { signToken } from "../worker/index.js";
-import { WALLPAPER_LIMIT, wallpaperKey, clampOverlay, clampBlur, WALLPAPER_DEFAULTS } from "../worker/wallpaper.js";
+import { WALLPAPER_LIMIT, wallpaperKey, wallpaperPath, clampOverlay, clampBlur, WALLPAPER_DEFAULTS } from "../worker/wallpaper.js";
 
 function assert(cond, msg) {
   if (!cond) throw new Error(msg);
@@ -92,6 +92,8 @@ async function call(method, path, { as, raw, body, headers = {} } = {}) {
 assert(clampOverlay(-5) === 0 && clampOverlay(40) === 40 && clampOverlay(99) === 80 && clampOverlay("x") === 40, "overlay clamp");
 assert(clampBlur(3) === 3 && clampBlur(99) === 12 && clampBlur(undefined) === 0, "blur clamp");
 assert(wallpaperKey("greace") === "wallpaper/greace" && wallpaperKey("D") === "wallpaper/D", "r2 keys are per person");
+assert(wallpaperKey("greace", "chat") === "wallpaper-chat/greace" && wallpaperKey("D", "chat") === "wallpaper-chat/D", "chat keys are separate");
+assert(wallpaperPath("/wallpaper").kind === "app" && wallpaperPath("/wallpaper/meta").meta && wallpaperPath("/wallpaper-chat").kind === "chat" && wallpaperPath("/wallpaper-chat/meta").meta && wallpaperPath("/chat") === null, "path parser");
 
 let r = await call("GET", "/wallpaper/meta");
 assert(r.status === 401, "meta needs a login");
@@ -149,5 +151,25 @@ assert(r2.objects.has("wallpaper/D"), "resetting GREACE leaves D's picture");
 const noR2 = { ...env, MEDIA: undefined };
 const res503 = await worker.fetch(new Request("https://api.test/wallpaper/meta", { method: "GET", headers: { Origin: origin, Authorization: `Bearer ${tok.greace}` } }), noR2);
 assert(res503.status === 503, "without the bucket the route says so");
+
+/* ---- chat wallpaper is a separate object ---- */
+const chatJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9, 9, 8, 7, 6]);
+r = await call("PUT", "/wallpaper-chat?overlay=30&blur=1&w=800&h=1200", { as: "greace", raw: chatJpeg, headers: { "Content-Type": "image/jpeg" } });
+assert(r.status === 201 && r.data.wallpaper.overlay === 30 && r.data.wallpaper.h === 1200, "GREACE uploads a chat wallpaper");
+assert(r2.objects.has("wallpaper-chat/greace") && r2.objects.has("wallpaper/D") && !r2.objects.has("wallpaper/greace"), "chat object is stored next to D's leftover app picture, not over it");
+r = await call("GET", "/wallpaper-chat/meta", { as: "greace" });
+assert(r.status === 200 && r.data.has && r.data.overlay === 30, "chat meta is independent");
+r = await call("GET", "/wallpaper/meta", { as: "greace" });
+assert(r.status === 200 && r.data.has === false, "her App wallpaper is still empty");
+r = await call("GET", "/wallpaper-chat", { as: "D" });
+assert(r.status === 404, "D cannot read GREACE's chat wallpaper");
+r = await call("GET", "/wallpaper-chat", { as: "marisa" });
+assert(r.status === 404, "MARISA cannot read GREACE's chat wallpaper");
+r = await call("PATCH", "/wallpaper-chat", { as: "greace", body: { overlay: 55 } });
+assert(r.status === 200 && r.data.wallpaper.overlay === 55 && r.data.wallpaper.blur === 1, "chat overlay can change on its own");
+r = await call("DELETE", "/wallpaper-chat", { as: "greace" });
+assert(r.status === 200 && !r2.objects.has("wallpaper-chat/greace") && r2.objects.has("wallpaper/D"), "resetting the chat wallpaper leaves the App one (and D's) alone");
+r = await call("GET", "/wallpaper-chat/meta", { as: "greace" });
+assert(r.status === 200 && r.data.has === false, "chat meta is empty after reset");
 
 console.log("wallpaper worker tests ok");

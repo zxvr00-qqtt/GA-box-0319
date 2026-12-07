@@ -1,8 +1,9 @@
 /**
- * Per-person background image (v36). Each signed-in person picks a photo from their album;
- * it is compressed on the phone, stored in R2 under their login, and shown behind the whole
- * app (not the login screen). Overlay and blur travel with the picture, so they survive
- * deleting and re-adding the Home Screen icon.
+ * Per-person background images (v37). Each signed-in person can pick an App
+ * background (home and games) and a separate chat-room background. If the chat
+ * one is not set, the chat thread falls back to the App background. Both are
+ * compressed on the phone, stored in R2 under that login, and cached on the
+ * device, so they survive deleting and re-adding the Home Screen icon.
  */
 import { WORKER_URL } from "./publish.js";
 import { cloudRequest, explainCloudError } from "./cloud.js";
@@ -11,6 +12,7 @@ import { escapeHtml, haptic } from "./games.js";
 
 export const WALLPAPER_DEFAULTS = Object.freeze({ overlay: 40, blur: 0 });
 export const WALLPAPER_LIMIT = 4 * 1024 * 1024;
+export const WALLPAPER_KINDS = Object.freeze(["app", "chat"]);
 const CACHE_NAME = "task-game-box-wallpaper-v1";
 const META_KEY = "task-game-box-wallpaper-meta-v1";
 const MAX_RAW = 40 * 1024 * 1024;
@@ -25,17 +27,32 @@ export function clampBlur(value, fallback = WALLPAPER_DEFAULTS.blur) {
   return Number.isFinite(n) ? Math.min(12, Math.max(0, n)) : fallback;
 }
 
-export function wallpaperCacheUrl(identity) {
-  return `/__wallpaper/${encodeURIComponent(identity)}`;
+export function wallpaperKind(value) {
+  return value === "chat" ? "chat" : "app";
 }
 
-function metaStorageKey(identity) {
-  return `${META_KEY}:${identity}`;
+/** Chat index and the open thread use the chat background (or fall back to the App one). */
+export function isChatWallpaperRoute(name) {
+  return name === "chat" || name === "chatConvo";
 }
 
-function readLocalMeta(identity, storage = localStorageOf()) {
+export function wallpaperApiPath(kind, meta = false) {
+  const base = wallpaperKind(kind) === "chat" ? "/wallpaper-chat" : "/wallpaper";
+  return meta ? `${base}/meta` : base;
+}
+
+export function wallpaperCacheUrl(identity, kind = "app") {
+  const suffix = wallpaperKind(kind) === "chat" ? "-chat" : "";
+  return `/__wallpaper${suffix}/${encodeURIComponent(identity)}`;
+}
+
+function metaStorageKey(identity, kind = "app") {
+  return wallpaperKind(kind) === "chat" ? `${META_KEY}:chat:${identity}` : `${META_KEY}:${identity}`;
+}
+
+function readLocalMeta(identity, kind = "app", storage = localStorageOf()) {
   try {
-    const rec = JSON.parse(storage?.getItem(metaStorageKey(identity)) || "null");
+    const rec = JSON.parse(storage?.getItem(metaStorageKey(identity, kind)) || "null");
     if (!rec || rec.has === false) return rec?.has === false ? { has: false, ...WALLPAPER_DEFAULTS } : null;
     return { has: true, overlay: clampOverlay(rec.overlay), blur: clampBlur(rec.blur), etag: rec.etag || "", updatedAt: rec.updatedAt || 0 };
   } catch {
@@ -43,9 +60,9 @@ function readLocalMeta(identity, storage = localStorageOf()) {
   }
 }
 
-function writeLocalMeta(identity, rec, storage = localStorageOf()) {
+function writeLocalMeta(identity, kind, rec, storage = localStorageOf()) {
   try {
-    storage?.setItem(metaStorageKey(identity), JSON.stringify(rec));
+    storage?.setItem(metaStorageKey(identity, kind), JSON.stringify(rec));
   } catch {
     // private mode
   }
@@ -67,32 +84,32 @@ async function cacheOf() {
   }
 }
 
-export async function readCachedWallpaper(identity) {
+export async function readCachedWallpaper(identity, kind = "app") {
   if (!identity) return null;
-  const meta = readLocalMeta(identity);
+  const meta = readLocalMeta(identity, kind);
   const cache = await cacheOf();
-  const res = cache ? await cache.match(wallpaperCacheUrl(identity)) : null;
+  const res = cache ? await cache.match(wallpaperCacheUrl(identity, kind)) : null;
   if (!res || !meta?.has) return meta?.has === false ? { has: false } : null;
   const blob = await res.blob();
   return { has: true, blob, overlay: meta.overlay, blur: meta.blur, etag: meta.etag, updatedAt: meta.updatedAt };
 }
 
-export async function writeCachedWallpaper(identity, { blob, overlay, blur, etag, updatedAt }) {
+export async function writeCachedWallpaper(identity, kind, { blob, overlay, blur, etag, updatedAt }) {
   const cache = await cacheOf();
   if (cache && blob) {
-    await cache.put(wallpaperCacheUrl(identity), new Response(blob, { headers: { "Content-Type": "image/jpeg" } }));
+    await cache.put(wallpaperCacheUrl(identity, kind), new Response(blob, { headers: { "Content-Type": "image/jpeg" } }));
   }
-  writeLocalMeta(identity, { has: true, overlay: clampOverlay(overlay), blur: clampBlur(blur), etag: etag || "", updatedAt: updatedAt || 0 });
+  writeLocalMeta(identity, kind, { has: true, overlay: clampOverlay(overlay), blur: clampBlur(blur), etag: etag || "", updatedAt: updatedAt || 0 });
 }
 
-export async function clearCachedWallpaper(identity) {
+export async function clearCachedWallpaper(identity, kind = "app") {
   const cache = await cacheOf();
   try {
-    await cache?.delete(wallpaperCacheUrl(identity));
+    await cache?.delete(wallpaperCacheUrl(identity, kind));
   } catch {
     // ignore
   }
-  writeLocalMeta(identity, { has: false, ...WALLPAPER_DEFAULTS });
+  writeLocalMeta(identity, kind, { has: false, ...WALLPAPER_DEFAULTS });
 }
 
 async function readError(response) {
@@ -107,29 +124,29 @@ async function readError(response) {
   return err;
 }
 
-export async function fetchWallpaperMeta({ token, fetchImpl = fetch, workerUrl = WORKER_URL } = {}) {
-  const res = await fetchImpl(`${String(workerUrl).replace(/\/+$/, "")}/wallpaper/meta`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+export async function fetchWallpaperMeta({ token, kind = "app", fetchImpl = fetch, workerUrl = WORKER_URL } = {}) {
+  const res = await fetchImpl(`${String(workerUrl).replace(/\/+$/, "")}${wallpaperApiPath(kind, true)}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
   if (!res.ok) throw await readError(res);
   return res.json();
 }
 
-export async function fetchWallpaperBlob({ token, etag, fetchImpl = fetch, workerUrl = WORKER_URL } = {}) {
+export async function fetchWallpaperBlob({ token, kind = "app", etag, fetchImpl = fetch, workerUrl = WORKER_URL } = {}) {
   const headers = { Authorization: `Bearer ${token}` };
   if (etag) headers["If-None-Match"] = etag;
-  const res = await fetchImpl(`${String(workerUrl).replace(/\/+$/, "")}/wallpaper`, { headers, cache: "no-store" });
+  const res = await fetchImpl(`${String(workerUrl).replace(/\/+$/, "")}${wallpaperApiPath(kind)}`, { headers, cache: "no-store" });
   if (res.status === 304) return { unchanged: true, etag };
   if (res.status === 404) return { missing: true };
   if (!res.ok) throw await readError(res);
   return { blob: await res.blob(), etag: res.headers.get("ETag") || etag || "", overlay: clampOverlay(res.headers.get("X-Wallpaper-Overlay")), blur: clampBlur(res.headers.get("X-Wallpaper-Blur")) };
 }
 
-export async function uploadWallpaper({ token, blob, overlay, blur, w, h, fetchImpl = fetch, workerUrl = WORKER_URL } = {}) {
+export async function uploadWallpaper({ token, kind = "app", blob, overlay, blur, w, h, fetchImpl = fetch, workerUrl = WORKER_URL } = {}) {
   const q = new URLSearchParams({ overlay: String(clampOverlay(overlay)), blur: String(clampBlur(blur)) });
   if (w && h) {
     q.set("w", String(w));
     q.set("h", String(h));
   }
-  const res = await fetchImpl(`${String(workerUrl).replace(/\/+$/, "")}/wallpaper?${q}`, {
+  const res = await fetchImpl(`${String(workerUrl).replace(/\/+$/, "")}${wallpaperApiPath(kind)}?${q}`, {
     method: "PUT",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "image/jpeg" },
     body: blob,
@@ -139,8 +156,8 @@ export async function uploadWallpaper({ token, blob, overlay, blur, w, h, fetchI
   return (await res.json()).wallpaper;
 }
 
-export async function patchWallpaper({ token, overlay, blur, fetchImpl = fetch, workerUrl = WORKER_URL } = {}) {
-  const result = await cloudRequest("/wallpaper", { method: "PATCH", token, body: { overlay, blur }, fetchImpl, workerUrl });
+export async function patchWallpaper({ token, kind = "app", overlay, blur, fetchImpl = fetch, workerUrl = WORKER_URL } = {}) {
+  const result = await cloudRequest(wallpaperApiPath(kind), { method: "PATCH", token, body: { overlay, blur }, fetchImpl, workerUrl });
   if (!result.ok) {
     const err = new Error(explainCloudError(result.status, result.data));
     err.status = result.status;
@@ -149,8 +166,8 @@ export async function patchWallpaper({ token, overlay, blur, fetchImpl = fetch, 
   return result.data.wallpaper;
 }
 
-export async function deleteWallpaper({ token, fetchImpl = fetch, workerUrl = WORKER_URL } = {}) {
-  const result = await cloudRequest("/wallpaper", { method: "DELETE", token, fetchImpl, workerUrl });
+export async function deleteWallpaper({ token, kind = "app", fetchImpl = fetch, workerUrl = WORKER_URL } = {}) {
+  const result = await cloudRequest(wallpaperApiPath(kind), { method: "DELETE", token, fetchImpl, workerUrl });
   if (!result.ok) {
     const err = new Error(explainCloudError(result.status, result.data));
     err.status = result.status;
@@ -173,13 +190,14 @@ function ensureLayer() {
   return root;
 }
 
-export function paintWallpaper({ url = "", overlay = WALLPAPER_DEFAULTS.overlay, blur = WALLPAPER_DEFAULTS.blur, on = true } = {}) {
+export function paintWallpaper({ url = "", overlay = WALLPAPER_DEFAULTS.overlay, blur = WALLPAPER_DEFAULTS.blur, on = true, kind = "" } = {}) {
   const root = ensureLayer();
   const image = root.querySelector("#wallpaper-image");
   const dim = root.querySelector("#wallpaper-dim");
   const show = Boolean(on && url);
   root.hidden = !show;
   document.body.classList.toggle("has-wallpaper", show);
+  document.body.dataset.wallpaperKind = show ? wallpaperKind(kind || "app") : "";
   if (image) {
     image.style.backgroundImage = show ? `url("${url}")` : "";
     image.style.filter = show && blur > 0 ? `blur(${blur}px)` : "";
@@ -187,50 +205,68 @@ export function paintWallpaper({ url = "", overlay = WALLPAPER_DEFAULTS.overlay,
   if (dim) dim.style.opacity = show ? String(clampOverlay(overlay) / 100) : "";
 }
 
-export function createWallpaper({ getToken, getIdentity, modalRoot, closeModal, toast }) {
-  let currentUrl = "";
+function emptySlot() {
+  return { has: false, overlay: WALLPAPER_DEFAULTS.overlay, blur: WALLPAPER_DEFAULTS.blur, url: "", blob: null };
+}
+
+export function createWallpaper({ getToken, getIdentity, modalRoot, closeModal, toast, currentRoute }) {
+  const slots = { app: emptySlot(), chat: emptySlot() };
   let currentIdentity = "";
-  let shown = { has: false, overlay: WALLPAPER_DEFAULTS.overlay, blur: WALLPAPER_DEFAULTS.blur };
+  let loaded = false;
   let syncing = null;
 
-  const revoke = () => {
-    if (currentUrl) {
-      URL.revokeObjectURL(currentUrl);
-      currentUrl = "";
-    }
+  const revoke = (kind) => {
+    const slot = slots[kind];
+    if (slot?.url) URL.revokeObjectURL(slot.url);
+    if (slot) slot.url = "";
   };
 
-  const hide = () => {
-    paintWallpaper({ on: false });
-  };
+  const hide = () => paintWallpaper({ on: false });
 
-  const showBlob = (blob, { overlay, blur }) => {
-    revoke();
-    currentUrl = URL.createObjectURL(blob);
-    shown = { has: true, overlay: clampOverlay(overlay), blur: clampBlur(blur) };
-    paintWallpaper({ url: currentUrl, overlay: shown.overlay, blur: shown.blur, on: true });
+  const rememberBlob = (kind, blob, { overlay, blur }) => {
+    revoke(kind);
+    const url = URL.createObjectURL(blob);
+    slots[kind] = { has: true, overlay: clampOverlay(overlay), blur: clampBlur(blur), url, blob };
   };
 
   const loggedIn = () => Boolean(getIdentity() && getToken() && !document.body.classList.contains("is-login"));
 
-  async function applyCache(identity) {
-    const cached = await readCachedWallpaper(identity);
+  /** Which picture should be on the page right now: the chat one, the App one, or nothing. */
+  function visibleKind() {
+    if (!loggedIn()) return null;
+    if (isChatWallpaperRoute(currentRoute?.()) && slots.chat.has && slots.chat.url) return "chat";
+    if (slots.app.has && slots.app.url) return "app";
+    return null;
+  }
+
+  function applyVisible() {
+    const kind = visibleKind();
+    if (!kind) {
+      hide();
+      return;
+    }
+    const slot = slots[kind];
+    paintWallpaper({ url: slot.url, overlay: slot.overlay, blur: slot.blur, on: true, kind });
+  }
+
+  async function applyCache(identity, kind) {
+    const cached = await readCachedWallpaper(identity, kind);
     if (getIdentity() !== identity) return cached;
-    if (cached?.has && cached.blob) showBlob(cached.blob, cached);
-    else hide();
+    if (cached?.has && cached.blob) rememberBlob(kind, cached.blob, cached);
+    else slots[kind] = emptySlot();
     return cached;
   }
 
-  async function refreshFromNetwork(identity, cached) {
+  async function refreshFromNetwork(identity, kind, cached) {
     const token = getToken();
     if (!token) return;
-    const remote = await fetchWallpaperMeta({ token });
+    const remote = await fetchWallpaperMeta({ token, kind });
     if (getIdentity() !== identity) return;
     if (!remote.has) {
-      if (cached?.has) await clearCachedWallpaper(identity);
+      if (cached?.has) await clearCachedWallpaper(identity, kind);
       if (getIdentity() === identity) {
-        shown = { has: false, ...WALLPAPER_DEFAULTS };
-        hide();
+        revoke(kind);
+        slots[kind] = emptySlot();
       }
       return;
     }
@@ -238,11 +274,12 @@ export function createWallpaper({ getToken, getIdentity, modalRoot, closeModal, 
     let blob = same ? cached.blob : null;
     let etag = cached?.etag || "";
     if (!blob) {
-      const got = await fetchWallpaperBlob({ token, etag });
+      const got = await fetchWallpaperBlob({ token, kind, etag });
       if (getIdentity() !== identity) return;
       if (got.missing) {
-        await clearCachedWallpaper(identity);
-        hide();
+        await clearCachedWallpaper(identity, kind);
+        revoke(kind);
+        slots[kind] = emptySlot();
         return;
       }
       if (got.unchanged) blob = cached.blob;
@@ -252,25 +289,43 @@ export function createWallpaper({ getToken, getIdentity, modalRoot, closeModal, 
       }
     }
     if (!blob) return;
-    await writeCachedWallpaper(identity, { blob, overlay: remote.overlay, blur: remote.blur, etag, updatedAt: remote.updatedAt });
-    if (getIdentity() === identity) showBlob(blob, remote);
+    await writeCachedWallpaper(identity, kind, { blob, overlay: remote.overlay, blur: remote.blur, etag, updatedAt: remote.updatedAt });
+    if (getIdentity() === identity) rememberBlob(kind, blob, remote);
+  }
+
+  async function loadIdentity(identity) {
+    const cached = {};
+    for (const kind of WALLPAPER_KINDS) cached[kind] = await applyCache(identity, kind);
+    applyVisible();
+    await Promise.all(WALLPAPER_KINDS.map((kind) => refreshFromNetwork(identity, kind, cached[kind])));
+    if (getIdentity() === identity) applyVisible();
   }
 
   async function sync() {
-    const identity = getIdentity();
     if (!loggedIn()) {
       currentIdentity = "";
+      loaded = false;
       hide();
       return;
     }
-    if (syncing && currentIdentity === identity) return syncing;
-    currentIdentity = identity;
+    const identity = getIdentity();
+    if (identity !== currentIdentity) {
+      for (const kind of WALLPAPER_KINDS) {
+        revoke(kind);
+        slots[kind] = emptySlot();
+      }
+      currentIdentity = identity;
+      loaded = false;
+    }
+    applyVisible();
+    if (loaded) return;
+    if (syncing) return syncing;
     const run = (async () => {
-      const cached = await applyCache(identity);
       try {
-        await refreshFromNetwork(identity, cached);
+        await loadIdentity(identity);
+        if (getIdentity() === identity) loaded = true;
       } catch {
-        // offline: the cached picture (if any) is already on the page
+        // offline: the cached pictures (if any) are already on the page
       }
     })();
     syncing = run;
@@ -281,64 +336,82 @@ export function createWallpaper({ getToken, getIdentity, modalRoot, closeModal, 
     }
   }
 
-  function previewAt(overlay, blur) {
-    if (!shown.has || !currentUrl) return;
-    shown = { ...shown, overlay: clampOverlay(overlay), blur: clampBlur(blur) };
-    paintWallpaper({ url: currentUrl, overlay: shown.overlay, blur: shown.blur, on: true });
+  function previewAt(kind, overlay, blur) {
+    const slot = slots[kind];
+    if (!slot.has || !slot.url) return;
+    slot.overlay = clampOverlay(overlay);
+    slot.blur = clampBlur(blur);
+    if (visibleKind() === kind) applyVisible();
   }
 
-  async function saveSettings(overlay, blur) {
+  async function saveSettings(kind, overlay, blur) {
     const identity = getIdentity();
-    const token = getToken();
-    const wallpaper = await patchWallpaper({ token, overlay, blur });
-    const cached = await readCachedWallpaper(identity);
-    if (cached?.blob) await writeCachedWallpaper(identity, { ...cached, overlay: wallpaper.overlay, blur: wallpaper.blur, updatedAt: wallpaper.updatedAt });
-    if (getIdentity() === identity) previewAt(wallpaper.overlay, wallpaper.blur);
+    const wallpaper = await patchWallpaper({ token: getToken(), kind, overlay, blur });
+    const cached = await readCachedWallpaper(identity, kind);
+    if (cached?.blob) await writeCachedWallpaper(identity, kind, { ...cached, overlay: wallpaper.overlay, blur: wallpaper.blur, updatedAt: wallpaper.updatedAt });
+    if (getIdentity() === identity) previewAt(kind, wallpaper.overlay, wallpaper.blur);
     return wallpaper;
   }
 
-  async function setFromFile(file) {
+  async function setFromFile(kind, file) {
     if (file.size > MAX_RAW) throw new Error("這張照片太大了，請換一張。");
     const prepared = await preparePhoto(file);
     if (prepared.mime !== "image/jpeg") throw new Error("請改選一張照片（JPEG）。");
     if (prepared.blob.size > WALLPAPER_LIMIT) throw new Error(`壓完還有 ${formatBytes(prepared.blob.size)}，請換一張較簡單的照片。`);
     const identity = getIdentity();
-    const token = getToken();
-    const overlay = shown.has ? shown.overlay : WALLPAPER_DEFAULTS.overlay;
-    const blur = shown.has ? shown.blur : WALLPAPER_DEFAULTS.blur;
-    const wallpaper = await uploadWallpaper({ token, blob: prepared.blob, overlay, blur, w: prepared.w, h: prepared.h });
-    await writeCachedWallpaper(identity, { blob: prepared.blob, overlay: wallpaper.overlay, blur: wallpaper.blur, updatedAt: wallpaper.updatedAt });
-    if (getIdentity() === identity) showBlob(prepared.blob, wallpaper);
+    const slot = slots[kind];
+    const overlay = slot.has ? slot.overlay : WALLPAPER_DEFAULTS.overlay;
+    const blur = slot.has ? slot.blur : WALLPAPER_DEFAULTS.blur;
+    const wallpaper = await uploadWallpaper({ token: getToken(), kind, blob: prepared.blob, overlay, blur, w: prepared.w, h: prepared.h });
+    await writeCachedWallpaper(identity, kind, { blob: prepared.blob, overlay: wallpaper.overlay, blur: wallpaper.blur, updatedAt: wallpaper.updatedAt });
+    if (getIdentity() === identity) {
+      rememberBlob(kind, prepared.blob, wallpaper);
+      applyVisible();
+    }
     return wallpaper;
   }
 
-  async function reset() {
+  async function reset(kind) {
     const identity = getIdentity();
-    const token = getToken();
-    await deleteWallpaper({ token });
-    await clearCachedWallpaper(identity);
-    shown = { has: false, ...WALLPAPER_DEFAULTS };
+    await deleteWallpaper({ token: getToken(), kind });
+    await clearCachedWallpaper(identity, kind);
     if (getIdentity() === identity) {
-      revoke();
-      hide();
+      revoke(kind);
+      slots[kind] = emptySlot();
+      applyVisible();
     }
   }
 
-  function openSheet() {
+  function openSheet(kind = "app") {
     const identity = getIdentity();
     if (!identity) return;
-    const state = { overlay: shown.has ? shown.overlay : WALLPAPER_DEFAULTS.overlay, blur: shown.has ? shown.blur : WALLPAPER_DEFAULTS.blur, dirty: false, saving: false };
-    const previewUrl = shown.has && currentUrl ? currentUrl : "";
+    kind = wallpaperKind(kind);
+    const slot = slots[kind];
+    const state = { overlay: slot.has ? slot.overlay : WALLPAPER_DEFAULTS.overlay, blur: slot.has ? slot.blur : WALLPAPER_DEFAULTS.blur, dirty: false };
+    const previewUrl = slot.has && slot.url ? slot.url : "";
+    const who = identity === "D" ? "D" : identity.toUpperCase();
+    const blurb = kind === "chat"
+      ? `只套用在聊天室。還沒選的話，聊天室會用你的 App 背景。登入畫面不會變。照片存在雲端，重裝 App 也還在。`
+      : `套用在首頁和遊戲。聊天室可以另外選一張；還沒選的話，聊天室也用這張。登入畫面還是原來的深色背景。`;
+    const emptyLabel = kind === "chat" ? (slots.app.has ? "還沒有獨立的聊天背景（目前用 App 背景）" : "還沒有聊天背景") : "還沒有背景圖";
+    const resetCopy = kind === "chat"
+      ? { title: "恢復聊天室的預設背景？", body: "只會拿掉聊天室的背景圖，聊天室會改用你的 App 背景。App 背景不會被拿掉。" }
+      : { title: "恢復預設背景？", body: "會拿掉 App 的背景圖，首頁和遊戲回到原來的深色背景。聊天室如果有自己的背景，不會受影響。" };
+
     modalRoot.innerHTML = `
       <div class="backdrop" data-close></div>
       <div class="sheet wallpaper-sheet" role="dialog" aria-modal="true" aria-labelledby="wallpaper-title">
         <div class="sheet-handle"></div>
         <h2 id="wallpaper-title">背景圖</h2>
-        <p class="faint">只會套用在這台裝置登入的「${escapeHtml(identity === "D" ? "D" : identity.toUpperCase())}」，登入畫面還是原來的深色背景。照片會先在手機上壓縮再存到雲端，重裝 App 也還在。</p>
+        <div class="wallpaper-tabs" role="tablist" aria-label="背景種類">
+          <button type="button" class="wallpaper-tab${kind === "app" ? " is-on" : ""}" data-wallpaper-kind="app" role="tab" aria-selected="${kind === "app"}">App 背景</button>
+          <button type="button" class="wallpaper-tab${kind === "chat" ? " is-on" : ""}" data-wallpaper-kind="chat" role="tab" aria-selected="${kind === "chat"}">聊天背景</button>
+        </div>
+        <p class="faint">這是「${escapeHtml(who)}」的${kind === "chat" ? "聊天背景" : "App 背景"}。${escapeHtml(blurb)}</p>
         <div class="wallpaper-preview${previewUrl ? " is-on" : ""}" data-wallpaper-preview>
           <div class="wallpaper-preview-image" data-wallpaper-preview-image style="${previewUrl ? `background-image:url('${previewUrl}');${state.blur ? `filter:blur(${state.blur}px)` : ""}` : ""}"></div>
           <div class="wallpaper-preview-dim" data-wallpaper-preview-dim style="opacity:${previewUrl ? state.overlay / 100 : 0}"></div>
-          <span class="wallpaper-preview-label">${previewUrl ? "預覽" : "還沒有背景圖"}</span>
+          <span class="wallpaper-preview-label">${previewUrl ? "預覽" : emptyLabel}</span>
         </div>
         <label class="wallpaper-slider">
           <span>暗度 <strong data-overlay-val>${state.overlay}%</strong></span>
@@ -355,51 +428,57 @@ export function createWallpaper({ getToken, getIdentity, modalRoot, closeModal, 
           <button type="button" class="btn btn-ghost btn-block" data-close>關閉</button>
         </div>
       </div>`;
+
     const overlayInput = modalRoot.querySelector("[data-wallpaper-overlay]");
     const blurInput = modalRoot.querySelector("[data-wallpaper-blur]");
     const overlayVal = modalRoot.querySelector("[data-overlay-val]");
     const blurVal = modalRoot.querySelector("[data-blur-val]");
-    const preview = modalRoot.querySelector("[data-wallpaper-preview]");
     const previewImage = modalRoot.querySelector("[data-wallpaper-preview-image]");
     const previewDim = modalRoot.querySelector("[data-wallpaper-preview-dim]");
     const fileInput = modalRoot.querySelector("[data-wallpaper-input]");
     let saveTimer = 0;
+    let closed = false;
+
+    const flush = async () => {
+      window.clearTimeout(saveTimer);
+      if (state.dirty && slots[kind].has) {
+        try {
+          await saveSettings(kind, state.overlay, state.blur);
+          state.dirty = false;
+        } catch (err) {
+          toast(err?.message || "暗度沒有存到雲端，請再試一次。", 2800);
+        }
+      }
+    };
 
     const paintPreview = () => {
       overlayVal.textContent = `${state.overlay}%`;
       blurVal.textContent = String(state.blur);
       if (previewImage) previewImage.style.filter = state.blur ? `blur(${state.blur}px)` : "";
       if (previewDim) previewDim.style.opacity = String(state.overlay / 100);
-      previewAt(state.overlay, state.blur);
+      previewAt(kind, state.overlay, state.blur);
     };
     const queueSave = () => {
       state.dirty = true;
       window.clearTimeout(saveTimer);
-      saveTimer = window.setTimeout(async () => {
-        if (!state.dirty || !shown.has) return;
-        state.saving = true;
-        try {
-          await saveSettings(state.overlay, state.blur);
-          state.dirty = false;
-        } catch (err) {
-          toast(err?.message || "暗度沒有存到雲端，請再試一次。", 2800);
-        } finally {
-          state.saving = false;
-        }
-      }, 400);
+      saveTimer = window.setTimeout(() => void flush(), 400);
     };
 
     modalRoot.querySelectorAll("[data-close]").forEach((el) => el.addEventListener("click", async () => {
-      window.clearTimeout(saveTimer);
-      if (state.dirty && shown.has) {
-        try {
-          await saveSettings(state.overlay, state.blur);
-        } catch {
-          // already toasted on the timer path; closing still closes
-        }
-      }
+      closed = true;
+      await flush();
+      if (!closed) return;
       closeModal();
     }));
+    modalRoot.querySelectorAll("[data-wallpaper-kind]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const next = wallpaperKind(btn.dataset.wallpaperKind);
+        if (next === kind) return;
+        await flush();
+        closeModal();
+        openSheet(next);
+      });
+    });
     overlayInput.addEventListener("input", () => {
       state.overlay = clampOverlay(overlayInput.value);
       paintPreview();
@@ -417,24 +496,23 @@ export function createWallpaper({ getToken, getIdentity, modalRoot, closeModal, 
       if (!file) return;
       toast("處理中…", 1500);
       try {
-        await setFromFile(file);
+        await setFromFile(kind, file);
         haptic(8);
-        toast("背景圖已套用", 1800);
+        toast(kind === "chat" ? "聊天背景已套用" : "背景圖已套用", 1800);
         closeModal();
-        openSheet();
+        openSheet(kind);
       } catch (err) {
         toast(err?.message || "這張照片沒有用上，請換一張。", 3200);
       }
     });
     modalRoot.querySelector("[data-wallpaper-reset]")?.addEventListener("click", () => {
+      window.clearTimeout(saveTimer);
       closeModal();
-      const confirmRoot = modalRoot;
-      // app.js confirm is not in scope; a small in-sheet confirm keeps this module self-contained.
       modalRoot.innerHTML = `
         <div class="backdrop" data-close></div>
         <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
-          <h2 id="dlg-title">恢復預設背景？</h2>
-          <p>會拿掉你選的背景圖，回到原來的深色背景。隨時可以再選一張。</p>
+          <h2 id="dlg-title">${escapeHtml(resetCopy.title)}</h2>
+          <p>${escapeHtml(resetCopy.body)}</p>
           <div class="stack">
             <button type="button" class="btn btn-primary btn-block" data-wallpaper-reset-ok>恢復預設</button>
             <button type="button" class="btn btn-ghost btn-block" data-wallpaper-reset-back>返回</button>
@@ -443,19 +521,18 @@ export function createWallpaper({ getToken, getIdentity, modalRoot, closeModal, 
       modalRoot.querySelector("[data-close]")?.addEventListener("click", closeModal);
       modalRoot.querySelector("[data-wallpaper-reset-back]").addEventListener("click", () => {
         closeModal();
-        openSheet();
+        openSheet(kind);
       });
       modalRoot.querySelector("[data-wallpaper-reset-ok]").addEventListener("click", async () => {
         try {
-          await reset();
+          await reset(kind);
           haptic(8);
-          toast("已恢復預設背景", 1800);
+          toast(kind === "chat" ? "已恢復聊天室為 App 背景" : "已恢復預設背景", 1800);
           closeModal();
         } catch (err) {
           toast(err?.message || "還沒恢復，請再試一次。", 2800);
         }
       });
-      void confirmRoot;
     });
   }
 

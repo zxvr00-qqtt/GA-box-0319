@@ -42,6 +42,7 @@ export const PLAYERS = Object.freeze({
 import { handleChatRoutes } from "./chat.js";
 import { handleGameRoutes } from "./game.js";
 import { handleConsentRoutes } from "./consent.js";
+import { handleWallpaperRoutes } from "./wallpaper.js";
 export { ChatRoom } from "./chat.js";
 export { GameRoom } from "./game.js";
 
@@ -490,6 +491,8 @@ export default {
       if (game) return game;
       const consent = await handleConsentRoutes(request, env, ctx, url, helpers);
       if (consent) return consent;
+      const wallpaper = await handleWallpaperRoutes(request, env, ctx, url, helpers);
+      if (wallpaper) return wallpaper;
       return json(request, { error: "找不到。" }, 404);
     } catch (err) {
       return json(request, { error: "伺服器發生錯誤。" }, 500);

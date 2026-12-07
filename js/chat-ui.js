@@ -34,7 +34,7 @@ const CHAT_ICON = `<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="
 const BELL_ICON = `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 16.5h11l-1.3-2V10a4.2 4.2 0 0 0-8.4 0v4.5l-1.3 2Z"/><path d="M10.3 19a1.8 1.8 0 0 0 3.4 0"/></svg>`;
 const UNREAD_KEY = "task-game-box-chat-unread-v1";
 
-export function createChatViews({ view, setChrome, go, toast, modalRoot, closeModal, getIdentity, getToken, currentRoute }) {
+export function createChatViews({ view, setChrome, go, toast, modalRoot, closeModal, getIdentity, getToken, currentRoute, openWallpaper }) {
   const live = createChatLive();
   const consent = createLocationConsent({ modalRoot, getIdentity, getToken, toast, closeModal });
   const media = createChatMedia({ modalRoot, closeModal, toast, getToken, getIdentity, consent });
@@ -195,6 +195,10 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
         }</p>
         ${supported ? "" : `<p class="faint">這個瀏覽器目前不支援通知。</p>`}
         <p class="faint" data-notify-status></p>
+        <div class="toggle-row">
+          <span class="grow"><strong>背景圖</strong><span class="faint">從相簿選一張，只套用在你這個人，登入畫面不會變。</span></span>
+          <button type="button" class="btn btn-ghost" data-wallpaper-open>設定</button>
+        </div>
         ${
           isConsentPlayer(identity)
             ? `<div class="toggle-row loc-setting">
@@ -212,6 +216,10 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
     const toggle = modalRoot.querySelector("[data-notify-toggle]");
     const testBtn = modalRoot.querySelector("[data-notify-test]");
     modalRoot.querySelectorAll("[data-close]").forEach((el) => el.addEventListener("click", closeModal));
+    modalRoot.querySelector("[data-wallpaper-open]")?.addEventListener("click", () => {
+      closeModal();
+      openWallpaper?.();
+    });
     modalRoot.querySelector("[data-loc-change]")?.addEventListener("click", () => {
       closeModal();
       consent.maybePrompt({ force: true });

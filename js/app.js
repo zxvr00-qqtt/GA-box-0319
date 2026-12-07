@@ -23,6 +23,7 @@ import { createWishViews, wishBannerHtml } from "./wishes-ui.js";
 import { createChatViews } from "./chat-ui.js";
 import { createDuelViews } from "./duel-ui.js";
 import { renderLocationLog } from "./location-consent.js";
+import { createWallpaper } from "./wallpaper.js";
 import { chatIdentity } from "./chat.js";
 import { APP_VERSION, versionLabel } from "./version.js";
 import { createServiceWorkerUpdater } from "./sw-update.js";
@@ -624,6 +625,14 @@ const betViews = createBetViews({
   poolStore: store,
 });
 
+const wallpaper = createWallpaper({
+  getToken,
+  getIdentity: () => chatIdentity(getRole(), getUserId()),
+  modalRoot,
+  closeModal,
+  toast,
+});
+
 const chatViews = createChatViews({
   view,
   setChrome,
@@ -634,6 +643,7 @@ const chatViews = createChatViews({
   getIdentity: () => chatIdentity(getRole(), getUserId()),
   getToken,
   currentRoute: () => (getRole() ? parseRoute().name : "login"),
+  openWallpaper: () => wallpaper.openSheet(),
 });
 if (typeof window !== "undefined") window.__GAME_HUB_CHAT = chatViews;
 
@@ -669,6 +679,7 @@ function logout() {
   loginState = { role: null, digits: "", error: "", busy: false };
   chatViews.stop();
   duelViews.leave();
+  wallpaper.clear();
   clearRole();
   paintSyncStatus();
   applyScope();
@@ -874,6 +885,7 @@ function renderHome() {
           更新題庫<span class="badge" data-update-badge hidden>新</span>
         </button>
         <button type="button" class="dock-btn" data-go="#/history">歷史紀錄</button>
+        <button type="button" class="dock-btn" data-act="wallpaper">背景圖</button>
       </div>
     </div>
     ${appVersionHtml()}`;
@@ -892,6 +904,7 @@ function renderHome() {
   view.querySelector("[data-act=update-content]")?.addEventListener("click", () => {
     handleUpdateContent();
   });
+  view.querySelector("[data-act=wallpaper]")?.addEventListener("click", () => wallpaper.openSheet());
   view.querySelector("[data-act=logout]")?.addEventListener("click", () => {
     confirm({
       title: "登出？",
@@ -1199,6 +1212,7 @@ function render() {
   currentGameId = null;
   const role = getRole();
   document.body.classList.toggle("is-login", !role);
+  void wallpaper.sync();
   if (!role) {
     renderLogin();
     return;

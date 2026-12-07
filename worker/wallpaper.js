@@ -1,19 +1,21 @@
 /**
- * Per-person background images for game-hub-api (v37).
+ * Per-person background images for game-hub-api (v38).
  *
  * /wallpaper        App background (home and games)
  * /wallpaper-chat   chat-room background (falls back to the App one in the client)
- * GET the JPEG (404 if none), GET /meta, PUT a JPEG, PATCH { overlay, blur }, DELETE.
+ * GET the JPEG (404 if none), GET /meta, PUT a JPEG, PATCH { overlay, blur, scale, fx, fy }, DELETE.
  *
  * R2 keys: wallpaper/{identity} and wallpaper-chat/{identity}. Only that person can
- * read or write them. Overlay and blur live in the object's custom metadata, so no
- * D1 table is needed.
+ * read or write them. Overlay, blur, and the relative crop (scale, fx, fy) live in
+ * the object's custom metadata, so no D1 table is needed.
  */
 export const WALLPAPER_LIMIT = 4 * 1024 * 1024;
-export const WALLPAPER_DEFAULTS = Object.freeze({ overlay: 40, blur: 0 });
+export const WALLPAPER_DEFAULTS = Object.freeze({ overlay: 40, blur: 0, scale: 1, fx: 0.5, fy: 0.5 });
 export const WALLPAPER_IDENTITIES = Object.freeze(["D", "greace", "marisa"]);
 export const WALLPAPER_KINDS = Object.freeze({ app: "app", chat: "chat" });
 export const WALLPAPER_PREFIX = Object.freeze({ app: "wallpaper/", chat: "wallpaper-chat/" });
+export const WALLPAPER_SCALE_MIN = 0.1;
+export const WALLPAPER_SCALE_MAX = 3;
 
 const JPEG = "image/jpeg";
 
@@ -39,13 +41,56 @@ export function clampBlur(value, fallback = WALLPAPER_DEFAULTS.blur) {
   return Number.isFinite(n) ? Math.min(12, Math.max(0, n)) : fallback;
 }
 
+export function clampScale(value, fallback = WALLPAPER_DEFAULTS.scale) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(WALLPAPER_SCALE_MAX, Math.max(WALLPAPER_SCALE_MIN, Math.round(n * 10000) / 10000));
+}
+
+export function clampFocal(value, fallback = 0.5) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(3, Math.max(-2, Math.round(n * 10000) / 10000));
+}
+
 function settingsOf(meta = {}) {
   return {
     overlay: clampOverlay(meta.overlay),
     blur: clampBlur(meta.blur),
+    scale: clampScale(meta.scale),
+    fx: clampFocal(meta.fx),
+    fy: clampFocal(meta.fy),
     w: Math.max(0, Math.round(Number(meta.w)) || 0),
     h: Math.max(0, Math.round(Number(meta.h)) || 0),
     updatedAt: Number(meta.updatedAt) || 0,
+  };
+}
+
+function metaToStored(settings) {
+  return {
+    overlay: String(settings.overlay),
+    blur: String(settings.blur),
+    scale: String(settings.scale),
+    fx: String(settings.fx),
+    fy: String(settings.fy),
+    w: String(settings.w),
+    h: String(settings.h),
+    updatedAt: String(settings.updatedAt),
+  };
+}
+
+function publicSettings(settings, size = 0) {
+  return {
+    has: true,
+    overlay: settings.overlay,
+    blur: settings.blur,
+    scale: settings.scale,
+    fx: settings.fx,
+    fy: settings.fy,
+    w: settings.w,
+    h: settings.h,
+    size: Number(size) || 0,
+    updatedAt: settings.updatedAt,
   };
 }
 
@@ -60,16 +105,11 @@ function metaHeaders(request, h, extra = {}) {
 }
 
 function payloadOf(object, has) {
+  if (!has) {
+    return { has: false, ...WALLPAPER_DEFAULTS, w: 0, h: 0, size: 0, updatedAt: 0 };
+  }
   const settings = settingsOf(object?.customMetadata || {});
-  return {
-    has: Boolean(has),
-    overlay: settings.overlay,
-    blur: settings.blur,
-    w: settings.w,
-    h: settings.h,
-    size: has ? Number(object.size) || 0 : 0,
-    updatedAt: has ? settings.updatedAt : 0,
-  };
+  return publicSettings(settings, object.size);
 }
 
 export async function handleWallpaperRoutes(request, env, ctx, url, h) {
@@ -109,6 +149,9 @@ export async function handleWallpaperRoutes(request, env, ctx, url, h) {
         ETag: etag,
         "X-Wallpaper-Overlay": String(settings.overlay),
         "X-Wallpaper-Blur": String(settings.blur),
+        "X-Wallpaper-Scale": String(settings.scale),
+        "X-Wallpaper-Fx": String(settings.fx),
+        "X-Wallpaper-Fy": String(settings.fy),
       }),
     });
   }
@@ -121,14 +164,18 @@ export async function handleWallpaperRoutes(request, env, ctx, url, h) {
     if (length > WALLPAPER_LIMIT) return h.json(request, { error: "這張照片太大了，請換一張。" }, 413);
     const overlay = clampOverlay(url.searchParams.get("overlay"));
     const blur = clampBlur(url.searchParams.get("blur"));
+    const scale = url.searchParams.has("scale") ? clampScale(url.searchParams.get("scale")) : WALLPAPER_DEFAULTS.scale;
+    const fx = url.searchParams.has("fx") ? clampFocal(url.searchParams.get("fx")) : WALLPAPER_DEFAULTS.fx;
+    const fy = url.searchParams.has("fy") ? clampFocal(url.searchParams.get("fy")) : WALLPAPER_DEFAULTS.fy;
     const w = Math.max(0, Math.round(Number(url.searchParams.get("w"))) || 0);
     const hh = Math.max(0, Math.round(Number(url.searchParams.get("h"))) || 0);
     const updatedAt = Date.now();
+    const settings = { overlay, blur, scale, fx, fy, w, h: hh, updatedAt };
     let stored;
     try {
       stored = await env.MEDIA.put(key, request.body, {
         httpMetadata: { contentType: JPEG },
-        customMetadata: { overlay: String(overlay), blur: String(blur), w: String(w), h: String(hh), updatedAt: String(updatedAt) },
+        customMetadata: metaToStored(settings),
       });
     } catch {
       return h.json(request, { error: "上傳失敗，請再試一次。" }, 502);
@@ -138,7 +185,7 @@ export async function handleWallpaperRoutes(request, env, ctx, url, h) {
       await env.MEDIA.delete(key).catch(() => {});
       return h.json(request, { error: "這張照片太大了，請換一張。" }, 413);
     }
-    return h.json(request, { ok: true, wallpaper: { has: true, overlay, blur, w, h: hh, size, updatedAt } }, 201);
+    return h.json(request, { ok: true, wallpaper: publicSettings(settings, size) }, 201);
   }
 
   if (!meta && method === "PATCH") {
@@ -149,18 +196,22 @@ export async function handleWallpaperRoutes(request, env, ctx, url, h) {
     const prev = settingsOf(object.customMetadata);
     const overlay = parsed.body?.overlay != null ? clampOverlay(parsed.body.overlay) : prev.overlay;
     const blur = parsed.body?.blur != null ? clampBlur(parsed.body.blur) : prev.blur;
+    const scale = parsed.body?.scale != null ? clampScale(parsed.body.scale) : prev.scale;
+    const fx = parsed.body?.fx != null ? clampFocal(parsed.body.fx) : prev.fx;
+    const fy = parsed.body?.fy != null ? clampFocal(parsed.body.fy) : prev.fy;
     const updatedAt = Date.now();
+    const settings = { overlay, blur, scale, fx, fy, w: prev.w, h: prev.h, updatedAt };
     const fresh = await env.MEDIA.get(key);
     if (!fresh) return h.json(request, { error: "還沒有設定背景圖。" }, 404);
     try {
       await env.MEDIA.put(key, fresh.body, {
         httpMetadata: { contentType: fresh.httpMetadata?.contentType || JPEG },
-        customMetadata: { overlay: String(overlay), blur: String(blur), w: String(prev.w), h: String(prev.h), updatedAt: String(updatedAt) },
+        customMetadata: metaToStored(settings),
       });
     } catch {
       return h.json(request, { error: "儲存失敗，請再試一次。" }, 502);
     }
-    return h.json(request, { ok: true, wallpaper: { has: true, overlay, blur, w: prev.w, h: prev.h, size: Number(object.size) || 0, updatedAt } });
+    return h.json(request, { ok: true, wallpaper: publicSettings(settings, object.size) });
   }
 
   if (!meta && method === "DELETE") {

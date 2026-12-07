@@ -4058,7 +4058,7 @@ body.kb-open .chat-compose { padding-bottom: 8px; }
 .compress-fill { width: 0; height: 100%; border-radius: 99px; background: var(--grad); transition: width 0.25s ease; }
 .compress-pct { margin: 0 0 14px; text-align: center !important; font-weight: 800; font-variant-numeric: tabular-nums; }
 
-/* ---------- 每人自己的背景圖 (v36) ---------- */
+/* ---------- 每人自己的背景圖 (v36–v38) ---------- */
 #wallpaper {
   position: fixed;
   inset: 0;
@@ -4067,23 +4067,40 @@ body.kb-open .chat-compose { padding-bottom: 8px; }
   pointer-events: none;
 }
 #wallpaper[hidden] { display: none; }
-#wallpaper-image {
+#wallpaper-fill,
+.wallpaper-adjust-fill,
+.wallpaper-preview-fill {
   position: absolute;
-  inset: -12%;
+  inset: -20%;
   background-size: cover;
   background-position: center;
   background-repeat: no-repeat;
+  filter: blur(28px);
+  transform: scale(1.08);
+  pointer-events: none;
 }
-#wallpaper-dim {
+#wallpaper-image,
+.wallpaper-adjust-image,
+.wallpaper-preview-image {
+  position: absolute;
+  background-size: 100% 100%;
+  background-position: 0 0;
+  background-repeat: no-repeat;
+}
+#wallpaper-dim,
+.wallpaper-adjust-dim,
+.wallpaper-preview-dim {
   position: absolute;
   inset: 0;
   background: #100a16;
-  opacity: 0.4;
+  pointer-events: none;
 }
+#wallpaper-dim { opacity: 0.4; }
 body.has-wallpaper::before { opacity: 0; }
 body.is-login #wallpaper,
 body.is-login.has-wallpaper #wallpaper { display: none !important; }
 body.is-login.has-wallpaper::before { opacity: 1; }
+body.is-adjusting-wallpaper { overflow: hidden; }
 
 .wallpaper-preview {
   position: relative;
@@ -4094,11 +4111,8 @@ body.is-login.has-wallpaper::before { opacity: 1; }
   background: var(--bg-card);
   box-shadow: inset 0 0 0 1px var(--line);
 }
-.wallpaper-preview-image,
-.wallpaper-preview-dim { position: absolute; inset: 0; }
-.wallpaper-preview-image { background: var(--bg) center / cover no-repeat; }
-.wallpaper-preview.is-on .wallpaper-preview-image { inset: -10%; }
-.wallpaper-preview-dim { background: #100a16; opacity: 0; }
+.wallpaper-preview-fill { filter: blur(16px); }
+.wallpaper-preview-dim { opacity: 0; }
 .wallpaper-preview-label {
   position: absolute;
   inset: auto 0 10px;
@@ -4144,4 +4158,54 @@ body.is-login.has-wallpaper::before { opacity: 1; }
   color: var(--text);
   box-shadow: inset 0 0 0 1px var(--line);
 }
+
+#wallpaper-adjust {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: #100a16;
+  color: var(--text);
+}
+#wallpaper-adjust[hidden] { display: none; }
+.wallpaper-adjust-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+}
+.wallpaper-adjust-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1;
+  padding: 12px 16px calc(var(--safe-b) + 14px);
+  background: linear-gradient(180deg, transparent, rgba(8, 4, 12, 0.78) 28%, rgba(8, 4, 12, 0.94));
+}
+.wallpaper-adjust-bar h2 {
+  margin: 0 0 4px;
+  font-size: 1rem;
+}
+.wallpaper-adjust-hint {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+.wallpaper-adjust-slider {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 12px;
+  font-size: 0.88rem;
+}
+.wallpaper-adjust-slider input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.wallpaper-adjust-slider strong { font-variant-numeric: tabular-nums; }
+.wallpaper-adjust-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 8px;
+}
+.wallpaper-adjust-actions .btn { min-width: 0; }
 

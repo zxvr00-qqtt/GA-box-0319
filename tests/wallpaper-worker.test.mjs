@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import worker, { signToken } from "../worker/index.js";
-import { WALLPAPER_LIMIT, wallpaperKey, wallpaperPath, clampOverlay, clampBlur, WALLPAPER_DEFAULTS } from "../worker/wallpaper.js";
+import { WALLPAPER_LIMIT, wallpaperKey, wallpaperPath, clampOverlay, clampBlur, clampScale, clampFocal, WALLPAPER_DEFAULTS } from "../worker/wallpaper.js";
 
 function assert(cond, msg) {
   if (!cond) throw new Error(msg);
@@ -91,6 +91,8 @@ async function call(method, path, { as, raw, body, headers = {} } = {}) {
 
 assert(clampOverlay(-5) === 0 && clampOverlay(40) === 40 && clampOverlay(99) === 80 && clampOverlay("x") === 40, "overlay clamp");
 assert(clampBlur(3) === 3 && clampBlur(99) === 12 && clampBlur(undefined) === 0, "blur clamp");
+assert(clampScale(undefined) === 1 && clampScale(0) === 0.1 && clampScale(9) === 3 && clampFocal("x") === 0.5, "crop clamp");
+assert(WALLPAPER_DEFAULTS.scale === 1 && WALLPAPER_DEFAULTS.fx === 0.5, "default crop is cover/center");
 assert(wallpaperKey("greace") === "wallpaper/greace" && wallpaperKey("D") === "wallpaper/D", "r2 keys are per person");
 assert(wallpaperKey("greace", "chat") === "wallpaper-chat/greace" && wallpaperKey("D", "chat") === "wallpaper-chat/D", "chat keys are separate");
 assert(wallpaperPath("/wallpaper").kind === "app" && wallpaperPath("/wallpaper/meta").meta && wallpaperPath("/wallpaper-chat").kind === "chat" && wallpaperPath("/wallpaper-chat/meta").meta && wallpaperPath("/chat") === null, "path parser");
@@ -102,13 +104,16 @@ assert(r.status === 200 && r.data.has === false && r.data.overlay === WALLPAPER_
 
 r = await call("PUT", "/wallpaper?overlay=50&blur=2&w=1600&h=900", { as: "greace", raw: jpeg, headers: { "Content-Type": "image/jpeg" } });
 assert(r.status === 201 && r.data.wallpaper.has && r.data.wallpaper.overlay === 50 && r.data.wallpaper.blur === 2 && r.data.wallpaper.w === 1600, "GREACE uploads a wallpaper");
+assert(r.data.wallpaper.scale === 1 && r.data.wallpaper.fx === 0.5 && r.data.wallpaper.fy === 0.5, "a PUT without crop defaults to cover/center");
 assert(r2.objects.has("wallpaper/greace") && !r2.objects.has("wallpaper/D") && !r2.objects.has("wallpaper/marisa"), "only GREACE's object is stored");
 
 r = await call("GET", "/wallpaper/meta", { as: "greace" });
 assert(r.status === 200 && r.data.has && r.data.overlay === 50 && r.data.blur === 2 && r.data.size === jpeg.length, "meta returns her settings");
+assert(r.data.scale === 1 && r.data.fx === 0.5 && r.data.fy === 0.5, "meta includes the default crop");
 
 r = await call("GET", "/wallpaper", { as: "greace" });
 assert(r.status === 200 && r.headers.get("Content-Type") === "image/jpeg" && r.headers.get("X-Wallpaper-Overlay") === "50", "GET returns the JPEG");
+assert(r.headers.get("X-Wallpaper-Scale") === "1" && r.headers.get("X-Wallpaper-Fx") === "0.5", "GET also sends crop headers");
 assert(r.headers.get("Cache-Control").includes("private"), "the image is private");
 const etag = r.headers.get("ETag");
 assert(etag, "an ETag is sent");
@@ -124,7 +129,25 @@ assert(r.status === 200 && r2.objects.has("wallpaper/greace"), "D's reset does n
 
 r = await call("PATCH", "/wallpaper", { as: "greace", body: { overlay: 70, blur: 4 } });
 assert(r.status === 200 && r.data.wallpaper.overlay === 70 && r.data.wallpaper.blur === 4, "overlay can change without re-uploading");
+
 assert(r2.objects.get("wallpaper/greace").bytes.equals(Buffer.from(jpeg)), "the JPEG is unchanged after a PATCH");
+
+r = await call("PATCH", "/wallpaper", { as: "greace", body: { scale: 0.4, fx: 0.3, fy: 0.7 } });
+assert(r.status === 200 && r.data.wallpaper.scale === 0.4 && r.data.wallpaper.fx === 0.3 && r.data.wallpaper.fy === 0.7, "crop can change without re-uploading");
+assert(r.data.wallpaper.overlay === 70 && r.data.wallpaper.blur === 4, "a crop PATCH keeps overlay and blur");
+assert(r2.objects.get("wallpaper/greace").bytes.equals(Buffer.from(jpeg)), "the JPEG is still unchanged after a crop PATCH");
+r = await call("PATCH", "/wallpaper", { as: "greace", body: { overlay: 60 } });
+assert(r.status === 200 && r.data.wallpaper.overlay === 60 && r.data.wallpaper.scale === 0.4 && r.data.wallpaper.fx === 0.3, "an overlay PATCH keeps the crop");
+
+r = await call("PUT", "/wallpaper?overlay=50&blur=2&w=1600&h=900&scale=0.35&fx=0.25&fy=0.8", { as: "greace", raw: jpeg, headers: { "Content-Type": "image/jpeg" } });
+assert(r.status === 201 && r.data.wallpaper.scale === 0.35 && r.data.wallpaper.fx === 0.25 && r.data.wallpaper.fy === 0.8, "PUT can include a crop");
+
+// Old objects stored before v38 have no scale/fx/fy in metadata.
+const legacy = r2.objects.get("wallpaper/greace");
+legacy.customMetadata = { overlay: "50", blur: "2", w: "1600", h: "900", updatedAt: String(Date.now()) };
+r = await call("GET", "/wallpaper/meta", { as: "greace" });
+assert(r.status === 200 && r.data.scale === 1 && r.data.fx === 0.5 && r.data.fy === 0.5, "legacy metadata defaults to cover/center");
+
 
 r = await call("PATCH", "/wallpaper", { as: "greace", body: { overlay: 999 } });
 assert(r.status === 200 && r.data.wallpaper.overlay === 80, "out-of-range overlay is clamped");

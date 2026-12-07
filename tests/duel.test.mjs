@@ -1,6 +1,6 @@
 import { parseChatGameText, isMyTurn, defaultDraft, checkDraft, statusLine, revealLines, newerView, duelName, INVITE_PREFIX } from "../js/duel.js";
 import { getGame, inviteGame, gameAction, gameSocketUrl } from "../js/duel-api.js";
-import { keyboardInset, keyboardIsOpen, composeTop, attachComposeToViewport } from "../js/chat-keyboard.js";
+import { visibleBottom, hiddenBelow, keyboardIsOpen, attachComposeToViewport } from "../js/chat-keyboard.js";
 import { canAccessRoute } from "../js/auth.js";
 import { readFileSync } from "node:fs";
 
@@ -60,33 +60,54 @@ assert(seen[2].url.endsWith("/game/greace/action") && seen[2].body.action === "b
 assert(gameSocketUrl("marisa", "a.b", "https://x.dev") === "wss://x.dev/game/marisa/ws?token=a.b", "socket url");
 
 /* ---- keyboard ---- */
-// iPhone 390x844 layout; keyboard + accessory bar take 336 px; Safari panned the page by 0 or 120 px.
-assert(keyboardInset({ layoutHeight: 844, vvHeight: 508, vvOffsetTop: 0 }) === 336, "inset");
-assert(keyboardInset({ layoutHeight: 844, vvHeight: 508, vvOffsetTop: 120 }) === 216, "inset after a pan");
-assert(keyboardInset({ layoutHeight: 844, vvHeight: 844, vvOffsetTop: 0 }) === 0 && !keyboardIsOpen(0, { layoutHeight: 844 }), "closed");
-assert(keyboardIsOpen(336, { layoutHeight: 844 }) && !keyboardIsOpen(40, { layoutHeight: 844 }), "open threshold");
-assert(composeTop({ vvHeight: 508, vvOffsetTop: 0, barHeight: 64 }) === 444, "bar bottom meets the keyboard");
-assert(composeTop({ vvHeight: 508, vvOffsetTop: 120, barHeight: 64 }) === 564, "follows Safari's pan");
+// iPhone 390x844. Keyboard + accessory hide the bottom. iOS 26 may also pan the visual viewport.
+assert(visibleBottom({ vvHeight: 508, vvOffsetTop: 0 }) === 508, "visible bottom");
+assert(visibleBottom({ vvHeight: 500, vvOffsetTop: 40 }) === 540, "visible bottom after a pan");
+assert(hiddenBelow({ baseline: 844, vvHeight: 508, vvOffsetTop: 0 }) === 336, "hidden strip");
+assert(hiddenBelow({ baseline: 844, vvHeight: 508, vvOffsetTop: 120 }) === 216, "hidden strip after a pan");
+assert(!keyboardIsOpen(0, { baseline: 844 }) && keyboardIsOpen(336, { baseline: 844 }) && !keyboardIsOpen(40, { baseline: 844 }), "open threshold");
 {
   const classes = new Set();
   const handlers = {};
-  const bar = { offsetHeight: 64, style: {}, addEventListener: () => {} };
+  const props = {};
+  const bar = { offsetHeight: 64, style: {}, contains: () => false };
   const vv = { height: 844, offsetTop: 0, addEventListener: (n, fn) => (handlers[n] = fn), removeEventListener: () => {} };
-  const win = { innerHeight: 844, visualViewport: vv, addEventListener: () => {}, removeEventListener: () => {}, requestAnimationFrame: (fn) => (fn(), 1), setTimeout: (fn) => fn() };
-  const doc = { body: { classList: { toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)), remove: (c) => classes.delete(c) } } };
+  const win = { innerHeight: 508, innerWidth: 390, visualViewport: vv, addEventListener: () => {}, removeEventListener: () => {}, requestAnimationFrame: (fn) => (fn(), 1), setTimeout: (fn) => fn() };
+  const root = {
+    clientHeight: 844,
+    style: { setProperty: (k, v) => (props[k] = v), removeProperty: (k) => delete props[k] },
+    appendChild: () => {},
+  };
+  const doc = {
+    documentElement: root,
+    activeElement: null,
+    body: { classList: { toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)), remove: (c) => classes.delete(c) } },
+    addEventListener: (n, fn) => (handlers["doc-" + n] = fn),
+    createElement: () => ({ style: {}, offsetHeight: 844, remove() {} }),
+  };
   let opened = 0;
   const detach = attachComposeToViewport(bar, { win, doc, onOpen: () => opened++ });
-  assert(!classes.has("kb-open") && bar.style.top === "", "no keyboard: CSS bottom:0 applies");
+  assert(!classes.has("kb-open"), "no focus: keyboard treated as closed");
+  assert(props["--vv-bottom"] === "844px", "closed visual bottom is the full height");
+
+  // iOS 26: innerHeight already equals the visual viewport, so only the stable baseline shows the keyboard.
+  doc.activeElement = { tagName: "TEXTAREA" };
   vv.height = 508;
   handlers.resize();
-  assert(classes.has("kb-open") && bar.style.top === "444px" && bar.style.bottom === "auto" && opened === 1, "keyboard: bar sits right on it and the thread scrolls down");
-  vv.offsetTop = 120;
+  assert(classes.has("kb-open") && opened === 1, "focused field + shrunk visual viewport marks the keyboard open");
+  assert(props["--vv-bottom"] === "508px" && props["--vv-top"] === "0px", "shell bottom follows the visual viewport");
+  assert(bar.style.top === "" && bar.style.bottom === "", "compose bar is not pinned with inline top");
+
+  vv.offsetTop = 40;
   handlers.scroll();
-  assert(bar.style.top === "564px" && opened === 1, "tracks the visual viewport");
+  assert(props["--vv-top"] === "40px" && props["--vv-bottom"] === "548px", "a visual-viewport pan moves both edges");
+
+  doc.activeElement = null;
   vv.height = 844;
   vv.offsetTop = 0;
+  handlers["doc-focusout"]?.();
   handlers.resize();
-  assert(!classes.has("kb-open") && bar.style.top === "", "closing the keyboard restores the bar");
+  assert(!classes.has("kb-open"), "blurring closes the keyboard state");
   detach();
 }
 const css = readFileSync(new URL("../css/styles.css", import.meta.url), "utf8");

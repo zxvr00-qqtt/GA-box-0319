@@ -309,12 +309,17 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
   }
 
   /* ---------- one conversation ---------- */
+  function threadScroller() {
+    const inner = view.querySelector(".chat-view");
+    if (inner && document.body.classList.contains("is-chat")) return inner;
+    return document.scrollingElement || document.documentElement;
+  }
   function nearBottom() {
-    const doc = document.scrollingElement || document.documentElement;
-    return doc.scrollHeight - (doc.scrollTop + window.innerHeight) < 160;
+    const doc = threadScroller();
+    return doc.scrollHeight - (doc.scrollTop + doc.clientHeight) < 160;
   }
   function toBottom() {
-    const doc = document.scrollingElement || document.documentElement;
+    const doc = threadScroller();
     doc.scrollTop = doc.scrollHeight;
   }
 
@@ -364,7 +369,7 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
     list.querySelectorAll("[data-duel-go]").forEach((el) => el.addEventListener("click", () => go(`/duel/${openConvo}`)));
     media.hydrate(list, openConvo, thread.messages);
     if (keepOffset != null) {
-      const doc = document.scrollingElement || document.documentElement;
+      const doc = threadScroller();
       doc.scrollTop = doc.scrollHeight - keepOffset;
     } else if (stick && wasNear) toBottom();
   }
@@ -402,7 +407,7 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
     try {
       const page = await listMessages({ token: getToken(), convo, before: oldest?.createdAt, limit: 30 });
       if (openConvo !== convo) return;
-      const doc = document.scrollingElement || document.documentElement;
+      const doc = threadScroller();
       const offset = doc.scrollHeight - doc.scrollTop;
       thread.messages = mergeMessages(page.messages, thread.messages);
       thread.hasMore = page.hasMore;
@@ -535,6 +540,9 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
     const peer = peerOf(identity, convo);
     chrome(nameOf(peer));
     document.body.classList.add("is-chat");
+    const page = document.scrollingElement || document.documentElement;
+    if (page) page.scrollTop = 0;
+    window.scrollTo(0, 0);
     view.innerHTML = `
       <section class="chat-view">
         <button type="button" class="btn btn-ghost btn-block chat-more" data-chat-more hidden>載入更早的訊息</button>

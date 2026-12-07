@@ -3685,7 +3685,52 @@ body:has(.home-dock) #app {
   font-size: 1.1rem;
 }
 
-body.is-chat #app { padding-bottom: calc(84px + var(--safe-b)); }
+/* v39: the conversation is a fixed shell pinned to the visual viewport, so the
+   input bar sits on the keyboard instead of floating above a dark gap.
+   Messages scroll inside .chat-view, not the document. */
+body.is-chat {
+  overflow: hidden;
+  height: 100%;
+}
+html:has(body.is-chat) {
+  overflow: hidden;
+  height: 100%;
+}
+body.is-chat #app {
+  position: fixed;
+  left: 0;
+  right: 0;
+  width: min(100%, 520px);
+  margin-left: auto;
+  margin-right: auto;
+  top: var(--vv-top, 0px);
+  bottom: max(0px, calc(100% - var(--vv-bottom, 100dvh)));
+  height: auto;
+  min-height: 0;
+  padding-bottom: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+body.is-chat .topbar {
+  position: relative;
+  flex: 0 0 auto;
+}
+body.is-chat #view {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+body.is-chat .chat-view {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding-bottom: 8px;
+}
 .chat-view { padding-bottom: 8px; }
 .chat-more { margin-bottom: 8px; }
 .chat-more[hidden] { display: none; }
@@ -3799,7 +3844,20 @@ body.is-chat #app { padding-bottom: calc(84px + var(--safe-b)); }
 
 /* Keyboard open: the bar is pinned to the visual viewport by chat-keyboard.js, and the
    keyboard covers the home indicator, so the safe-area padding goes away. */
-body.kb-open .chat-compose { padding-bottom: 8px; }
+body.is-chat .chat-compose {
+  position: relative;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  top: auto;
+  flex: 0 0 auto;
+  width: 100%;
+  max-width: none;
+}
+/* Keyboard open: drop the home-indicator padding. The shell already ends at the
+   visual-viewport bottom, which is the top of the keyboard / accessory bar. */
+body.kb-open .chat-compose,
+body.is-chat.kb-open .chat-compose { padding-bottom: 6px; }
 .chat-game-btn {
   flex-shrink: 0;
   width: 44px;

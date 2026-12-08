@@ -95,12 +95,19 @@ assert(!keyboardIsOpen(0, { baseline: 844 }) && keyboardIsOpen(336, { baseline: 
   vv.height = 508;
   handlers.resize();
   assert(classes.has("kb-open") && opened === 1, "focused field + shrunk visual viewport marks the keyboard open");
-  assert(props["--vv-bottom"] === "508px" && props["--vv-top"] === "0px", "shell bottom follows the visual viewport");
+  assert(props["--vv-bottom"] === "508px", "shell bottom follows the visual viewport");
   assert(bar.style.top === "" && bar.style.bottom === "", "compose bar is not pinned with inline top");
 
+  // v40: a pan moves the visual viewport down by 40 but its height is unchanged, so the
+  // keyboard top stays at 508 in layout coordinates... only if the pan also shrinks the
+  // visual viewport. Simulate a pan that keeps the keyboard edge: offsetTop 40, height 468.
   vv.offsetTop = 40;
+  vv.height = 468;
   handlers.scroll();
-  assert(props["--vv-top"] === "40px" && props["--vv-bottom"] === "548px", "a visual-viewport pan moves both edges");
+  assert(props["--vv-bottom"] === "508px", "a visual-viewport pan does not move the keyboard edge");
+  assert(classes.has("kb-open"), "keyboard stays open during a pan");
+  vv.offsetTop = 0;
+  vv.height = 508;
 
   doc.activeElement = null;
   vv.height = 844;

@@ -66,6 +66,17 @@ export function attachComposeToViewport(bar, { win = globalThis.window, doc = gl
 
   const root = doc.documentElement;
 
+  // Layout-viewport y of the visual viewport's bottom edge = where the keyboard
+  // (or its iOS accessory bar) starts. Using offsetTop + height means a visual
+  // viewport pan (offsetTop grows, height unchanged) does not move this edge on
+  // screen. When position:fixed is laid out against the layout viewport, a fixed
+  // shell ending at this y ends right at the keyboard, whatever the pan.
+  const resetDocumentScroll = () => {
+    const page = doc.scrollingElement || root;
+    if (page && page.scrollTop) page.scrollTop = 0;
+    if (win.scrollY) win.scrollTo(0, 0);
+  };
+
   const update = () => {
     frame = 0;
     const vv = vvOf();
@@ -82,16 +93,20 @@ export function attachComposeToViewport(bar, { win = globalThis.window, doc = gl
     const vvHeight = vv ? vv.height : stable;
     const vvOffsetTop = vv ? vv.offsetTop || 0 : 0;
     const bottom = visibleBottom({ vvHeight, vvOffsetTop });
-    const hidden = hiddenBelow({ baseline: baseline || stable, vvHeight, vvOffsetTop });
-    const open = focused && keyboardIsOpen(hidden, { baseline: baseline || stable });
+    const base = baseline || stable;
+    // Keyboard size does not depend on how far the visual viewport is panned, so
+    // measure it from the visual viewport height alone.
+    const hidden = Math.max(0, Math.round(base - vvHeight));
+    const open = focused && keyboardIsOpen(hidden, { baseline: base });
 
-    root.style.setProperty("--vv-top", `${Math.round(vvOffsetTop)}px`);
-    root.style.setProperty("--vv-height", `${Math.round(vvHeight)}px`);
-    root.style.setProperty("--vv-bottom", `${bottom}px`);
+    // Open: shell bottom = visual-viewport bottom. Closed: CSS ignores this and
+    // uses bottom: 0, so a short visual viewport cannot leave a strip.
+    const edge = open ? Math.min(bottom, base) : base;
+    root.style.setProperty("--vv-bottom", `${edge}px`);
     doc.body.classList.toggle("kb-open", open);
+    if (doc.body.classList.contains?.("is-chat")) resetDocumentScroll();
 
     // The compose bar is in normal flow at the bottom of the chat shell.
-    // Clear the old inline pin so it cannot be lifted twice.
     if (bar) {
       bar.style.top = "";
       bar.style.bottom = "";
@@ -106,6 +121,32 @@ export function attachComposeToViewport(bar, { win = globalThis.window, doc = gl
     frame = -1;
     (win.requestAnimationFrame || ((fn) => win.setTimeout(fn, 16)))(update);
   };
+
+  // Stop iOS from panning the page when a drag starts outside the message list
+  // (header, input bar, gaps). Inside .chat-view the list scrolls normally; at its
+  // ends we block the drag so it cannot rubber-band the document / visual viewport.
+  let touchStartY = 0;
+  const scrollableList = (target) => (target && target.closest ? target.closest(".chat-view") : null);
+  const onTouchStart = (e) => {
+    if (e.touches && e.touches.length) touchStartY = e.touches[0].clientY;
+  };
+  const onTouchMove = (e) => {
+    // Only while the keyboard is open: that is when iOS pans the visual viewport.
+    if (!doc.body.classList.contains("is-chat") || !doc.body.classList.contains("kb-open")) return;
+    if (e.touches && e.touches.length > 1) return; // pinch (wallpaper adjust etc.)
+    const list = scrollableList(e.target);
+    if (!list) {
+      if (e.cancelable) e.preventDefault();
+      return;
+    }
+    const y = e.touches && e.touches.length ? e.touches[0].clientY : touchStartY;
+    const dy = y - touchStartY; // >0: finger moves down, list scrolls up
+    const atTop = list.scrollTop <= 0;
+    const atBottom = list.scrollTop + list.clientHeight >= list.scrollHeight - 1;
+    if (((dy > 0 && atTop) || (dy < 0 && atBottom)) && e.cancelable) e.preventDefault();
+  };
+  doc.addEventListener("touchstart", onTouchStart, { passive: true });
+  doc.addEventListener("touchmove", onTouchMove, { passive: false });
 
   const vv = win.visualViewport;
   vv?.addEventListener("resize", schedule);
@@ -124,6 +165,8 @@ export function attachComposeToViewport(bar, { win = globalThis.window, doc = gl
     win.removeEventListener("orientationchange", schedule);
     doc.removeEventListener?.("focusin", schedule);
     doc.removeEventListener?.("focusout", onFocusOut);
+    doc.removeEventListener?.("touchstart", onTouchStart);
+    doc.removeEventListener?.("touchmove", onTouchMove);
     doc.body.classList.remove("kb-open");
     root.style.removeProperty("--vv-top");
     root.style.removeProperty("--vv-height");

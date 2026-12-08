@@ -3685,16 +3685,19 @@ body:has(.home-dock) #app {
   font-size: 1.1rem;
 }
 
-/* v39: the conversation is a fixed shell pinned to the visual viewport, so the
-   input bar sits on the keyboard instead of floating above a dark gap.
-   Messages scroll inside .chat-view, not the document. */
+/* v39/v40: the conversation is a fixed shell. Keyboard closed: it fills the layout
+   viewport (no visualViewport math), so the input bar is glued to the screen bottom.
+   Keyboard open (body.kb-open): the shell ends at the visual-viewport bottom, i.e. the
+   top of the keyboard / iOS accessory bar. Messages scroll inside .chat-view. */
 body.is-chat {
   overflow: hidden;
   height: 100%;
+  overscroll-behavior: none;
 }
 html:has(body.is-chat) {
   overflow: hidden;
   height: 100%;
+  overscroll-behavior: none;
 }
 body.is-chat #app {
   position: fixed;
@@ -3703,14 +3706,17 @@ body.is-chat #app {
   width: min(100%, 520px);
   margin-left: auto;
   margin-right: auto;
-  top: var(--vv-top, 0px);
-  bottom: max(0px, calc(100% - var(--vv-bottom, 100dvh)));
+  top: 0;
+  bottom: 0;
   height: auto;
   min-height: 0;
   padding-bottom: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+body.is-chat.kb-open #app {
+  bottom: max(0px, calc(100% - var(--vv-bottom, 100%)));
 }
 body.is-chat .topbar {
   position: relative;
@@ -3851,9 +3857,14 @@ body.is-chat .chat-compose {
   bottom: auto;
   top: auto;
   flex: 0 0 auto;
-  width: 100%;
+  /* v40: full-bleed like v38. #app has 16px side padding; pull the bar out to the screen edges. */
+  margin-left: calc(-1 * max(16px, var(--safe-l)));
+  margin-right: calc(-1 * max(16px, var(--safe-r)));
+  width: auto;
   max-width: none;
+  touch-action: none;
 }
+body.is-chat .chat-compose textarea { touch-action: auto; }
 /* Keyboard open: drop the home-indicator padding. The shell already ends at the
    visual-viewport bottom, which is the top of the keyboard / accessory bar. */
 body.kb-open .chat-compose,

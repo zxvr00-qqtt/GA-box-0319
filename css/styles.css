@@ -54,6 +54,15 @@ body {
   overflow-x: hidden;
 }
 
+/* v41: iOS 26 standalone (black-translucent) makes the viewport shorter than the
+   screen by the status-bar height while the page itself is shorter than the screen,
+   which left a dead band under the chat input. A page at least screen-tall makes
+   iOS hand back the full viewport. 100lvh is the full screen there; cap it so an
+   opaque status bar (top inset 0) cannot make the page scroll. */
+@media (display-mode: standalone) {
+  html { min-height: min(100lvh, calc(100% + env(safe-area-inset-top, 0px))); }
+}
+
 body::before {
   content: "";
   position: fixed;
@@ -3727,7 +3736,9 @@ body.is-chat #view {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  /* v41: was overflow:hidden, which clipped the compose bar's negative side
+     margins, so the bar stayed inset 16px. The message list scrolls itself. */
+  overflow: visible;
 }
 body.is-chat .chat-view {
   flex: 1 1 auto;
@@ -3865,6 +3876,11 @@ body.is-chat .chat-compose {
   touch-action: none;
 }
 body.is-chat .chat-compose textarea { touch-action: auto; }
+/* v41: keyboard closed, the buttons sit on the home-indicator area only; the extra
+   10px under them is gone. The bar background still reaches the bottom edge. */
+body.is-chat:not(.kb-open) .chat-compose {
+  padding-bottom: var(--safe-b);
+}
 /* Keyboard open: drop the home-indicator padding. The shell already ends at the
    visual-viewport bottom, which is the top of the keyboard / accessory bar. */
 body.kb-open .chat-compose,

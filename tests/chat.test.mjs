@@ -166,14 +166,85 @@ assert(denied && denied.message.includes("權限"), "denied permission is explai
   assert(made.filter((w) => w.readyState === 3).length >= 2 && !live.isConnected("greace"), "closes in the background");
   doc.visibilityState = "visible";
   listeners.visibilitychange();
+  const flushResume = () => {
+    const pending = timers.filter((t) => t.ms === 250 && !t.done);
+    pending.forEach((t) => {
+      t.done = true;
+      t.fn();
+    });
+  };
+  flushResume();
   assert(made.length === 5 && events.some((e) => e.type === "resume"), "reopens on return");
+
+  // v42: iOS may come back without visibilitychange; pageshow / focus / online count too,
+  // and several of them together give exactly one resume. A silently dead socket that
+  // still says OPEN is reconnected after being away.
+  const winL = {};
+  const docL = { visibilityState: "visible", defaultView: winL, addEventListener: (n, fn) => (winL["doc:" + n] = fn), removeEventListener: () => {} };
+  winL.addEventListener = (n, fn) => (winL[n] = fn);
+  winL.removeEventListener = () => {};
+  const made2 = [];
+  class FakeWS2 extends FakeWS {
+    constructor(url) {
+      super(url);
+      made2.push(this);
+    }
+  }
+  const timers2 = [];
+  const live2 = createChatLive({
+    WebSocketImpl: FakeWS2,
+    doc: docL,
+    setTimeoutFn: (fn, ms) => (timers2.push({ fn, ms }), timers2.length),
+    clearTimeoutFn: (id) => {
+      if (timers2[id - 1]) timers2[id - 1].done = true;
+    },
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+  const resumes = [];
+  live2.subscribe((e) => e.type === "resume" && resumes.push(e));
+  live2.start("TOK", ["D"]);
+  made2[0].readyState = 1;
+  made2[0].onopen();
+  winL["doc:visibilitychange"] && (docL.visibilityState = "hidden");
+  winL["doc:visibilitychange"]();
+  assert(!live2.isConnected("D"), "hidden closes the socket");
+  docL.visibilityState = "visible";
+  winL.pageshow({ persisted: true });
+  winL.focus();
+  winL.online();
+  timers2.filter((t) => t.ms === 250 && !t.done).forEach((t) => {
+    t.done = true;
+    t.fn();
+  });
+  assert(resumes.length === 1 && resumes[0].wasAway, "pageshow + focus + online -> one resume, marked as returning");
+  assert(made2.length === 2 && live2.isConnected("D") === false, "reconnected with a fresh socket");
+
+  // Socket silently dead (still OPEN) while away, no hidden event: pageshow alone reconnects it.
+  made2[1].readyState = 1;
+  made2[1].onopen();
+  winL.pagehide(); // visibility still visible -> not "away"
+  winL.pageshow({});
+  timers2.filter((t) => t.ms === 250 && !t.done).forEach((t) => {
+    t.done = true;
+    t.fn();
+  });
+  assert(resumes.length === 2 && made2.length === 2, "pagehide without hidden does not force a reconnect");
+  winL["doc:freeze"]();
+  winL.focus();
+  timers2.filter((t) => t.ms === 250 && !t.done).forEach((t) => {
+    t.done = true;
+    t.fn();
+  });
+  assert(resumes.length === 3 && made2.length === 3, "after a freeze, coming back replaces the possibly dead socket");
+  live2.stop();
   live.stop();
   assert(!live.isConnected("greace"), "stop closes sockets");
 }
 
 /* ---- service worker ---- */
 const sw = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
-assert(sw.includes('"task-game-box-v41"'), "SW is v39");
+assert(sw.includes('"task-game-box-v42"'), "SW is v39");
 assert(sw.includes('addEventListener("push"') && sw.includes("你有新訊息") && sw.includes('addEventListener("notificationclick"') && sw.includes("#/chat"), "SW shows a discreet notification that opens the chat");
 for (const f of ["chat.js", "chat-api.js", "chat-live.js", "chat-ui.js", "push.js"]) assert(sw.includes(`"./js/${f}"`), `${f} is precached`);
 

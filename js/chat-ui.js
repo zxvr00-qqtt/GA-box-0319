@@ -84,8 +84,7 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
   /* ---------- live events ---------- */
   live.subscribe((event) => {
     if (event.type === "resume") {
-      refreshSummary();
-      if (openConvo) loadLatest(openConvo);
+      void onForeground();
       return;
     }
     if (event.type === "message" && event.message) {
@@ -132,6 +131,51 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
       if (openConvo === convo) paintThread({ stick: false });
     }
   });
+
+  /* ---------- back to the foreground (v42) ---------- */
+  // What is drawn for a thread: message ids and their pending/failed state, plus read marks.
+  function threadSignature(thread) {
+    if (!thread?.loaded) return "";
+    const ids = thread.messages.map((m) => `${m.id}${m.pending ? "p" : ""}${m.failed ? "f" : ""}`).join(",");
+    return `${ids}|${thread.peerReadAt || 0}`;
+  }
+
+  let foregroundRun = null;
+  let foregroundAgain = false;
+  /**
+   * Refetch what is on screen after the app returns from the background: the open
+   * conversation's latest messages (repainted only if something changed, so a playing
+   * video is left alone), or the chat list / home unread badges. A resume that arrives
+   * while a refetch is running queues exactly one more run.
+   */
+  function onForeground() {
+    if (foregroundRun) {
+      foregroundAgain = true;
+      return foregroundRun;
+    }
+    foregroundRun = (async () => {
+      const summaryRun = refreshSummary();
+      const convo = openConvo;
+      if (convo) {
+        const before = threadSignature(threads.get(convo));
+        const thread = await loadLatest(convo);
+        if (thread && openConvo === convo && threadSignature(thread) !== before) {
+          // stick: keeps the view at the bottom only if the user was already near it.
+          paintThread({ stick: true });
+          scheduleRead();
+        }
+      }
+      await summaryRun;
+      if (currentRoute() === "chat" && !openConvo) paintIndexList();
+    })().finally(() => {
+      foregroundRun = null;
+      if (foregroundAgain) {
+        foregroundAgain = false;
+        void onForeground();
+      }
+    });
+    return foregroundRun;
+  }
 
   function start() {
     const identity = getIdentity();
@@ -379,8 +423,10 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
     try {
       const page = await listMessages({ token, convo, limit: 30 });
       const prev = threads.get(convo);
+      // v42: keep everything already loaded (older pages too) and merge the fresh latest
+      // page in; the server copy wins over a pending/failed local copy.
       const thread = {
-        messages: mergeMessages(prev?.loaded ? prev.messages.filter((m) => m.pending || m.failed || m.createdAt >= (page.messages[0]?.createdAt ?? 0)) : [], page.messages),
+        messages: mergeMessages(prev?.loaded ? prev.messages : [], page.messages),
         hasMore: prev?.loaded ? prev.hasMore || page.hasMore : page.hasMore,
         myReadAt: page.myReadAt,
         peerReadAt: page.peerReadAt,

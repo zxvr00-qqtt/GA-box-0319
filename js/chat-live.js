@@ -13,6 +13,8 @@ export function createChatLive({ urlFor = chatSocketUrl, WebSocketImpl = globalT
   let token = "";
   let convos = [];
   let running = false;
+  let hiddenSeen = false; // the page went to the background since the last resume
+  let resumeTimer = 0;
 
   const emit = (event) => listeners.forEach((fn) => fn(event));
 
@@ -80,15 +82,57 @@ export function createChatLive({ urlFor = chatSocketUrl, WebSocketImpl = globalT
     ws.onerror = () => {};
   }
 
+  const win = doc?.defaultView || globalThis.window || null;
+  const RESUME_DEBOUNCE_MS = 250;
+
+  function goBackground() {
+    if (!running) return;
+    hiddenSeen = true;
+    clearTimeoutFn(resumeTimer);
+    resumeTimer = 0;
+    [...sockets.keys()].forEach(close);
+  }
+
+  // v42: iOS home-screen apps do not always fire visibilitychange when they come back
+  // (and a socket can die silently while suspended), so pageshow, focus and online
+  // also count as "back in the foreground". Several of them firing together are
+  // collapsed into one resume.
+  function comeForeground(reason) {
+    if (!running) return;
+    if (doc && doc.visibilityState === "hidden") return;
+    clearTimeoutFn(resumeTimer);
+    resumeTimer = setTimeoutFn(() => {
+      resumeTimer = 0;
+      if (!running || (doc && doc.visibilityState === "hidden")) return;
+      const wasAway = hiddenSeen;
+      hiddenSeen = false;
+      convos.forEach((convo) => {
+        const entry = sockets.get(convo);
+        const state = entry?.ws?.readyState;
+        if (wasAway && entry && state !== undefined && state <= 1) {
+          // Was away: the socket may be silently dead but still say OPEN. Reconnect.
+          close(convo);
+        }
+        open(convo);
+      });
+      emit({ type: "resume", reason, wasAway });
+    }, RESUME_DEBOUNCE_MS);
+  }
+
   function onVisibility() {
     if (!running) return;
-    if (doc.visibilityState === "hidden") {
-      [...sockets.keys()].forEach(close);
-    } else {
-      convos.forEach(open);
-      emit({ type: "resume" });
-    }
+    if (doc.visibilityState === "hidden") goBackground();
+    else comeForeground("visibilitychange");
   }
+  const onPageShow = (e) => comeForeground(e?.persisted ? "pageshow-persisted" : "pageshow");
+  const onFocus = () => comeForeground("focus");
+  const onOnline = () => comeForeground("online");
+  // pagehide also fires for ordinary in-app navigations on some engines, so only treat
+  // it as "away" when the page is actually hidden.
+  const onPageHide = () => {
+    if (!doc || doc.visibilityState === "hidden") goBackground();
+  };
+  const onFreeze = () => goBackground();
 
   return {
     start(nextToken, nextConvos) {
@@ -99,11 +143,24 @@ export function createChatLive({ urlFor = chatSocketUrl, WebSocketImpl = globalT
       convos = [...nextConvos];
       running = true;
       doc?.addEventListener?.("visibilitychange", onVisibility);
+      doc?.addEventListener?.("freeze", onFreeze);
+      win?.addEventListener?.("pageshow", onPageShow);
+      win?.addEventListener?.("pagehide", onPageHide);
+      win?.addEventListener?.("focus", onFocus);
+      win?.addEventListener?.("online", onOnline);
       convos.forEach(open);
     },
     stop() {
       running = false;
       doc?.removeEventListener?.("visibilitychange", onVisibility);
+      doc?.removeEventListener?.("freeze", onFreeze);
+      win?.removeEventListener?.("pageshow", onPageShow);
+      win?.removeEventListener?.("pagehide", onPageHide);
+      win?.removeEventListener?.("focus", onFocus);
+      win?.removeEventListener?.("online", onOnline);
+      clearTimeoutFn(resumeTimer);
+      resumeTimer = 0;
+      hiddenSeen = false;
       [...sockets.keys()].forEach(close);
       token = "";
       convos = [];

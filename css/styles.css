@@ -4294,3 +4294,67 @@ body.is-adjusting-wallpaper { overflow: hidden; }
 }
 .wallpaper-adjust-actions .btn { min-width: 0; }
 
+
+/* v43: timestamps are hidden off the right edge and slide in when the list is dragged
+   left (js/chat-time-swipe.js sets --time-shift on .chat-view). */
+body.is-chat .chat-view {
+  overflow-x: hidden;
+  /* Vertical scrolling stays with the browser; a horizontal drag reaches our pointer handlers. */
+  touch-action: pan-y;
+}
+/* Only my bubbles (right side) slide left; the other person's bubbles stay put, so they
+   are never pushed off the left edge. The times slide in from the right edge for every row. */
+body.is-chat .chat-view .chat-msg.is-mine .chat-bubble-wrap,
+body.is-chat .chat-view .chat-msg.is-mine .chat-meta {
+  transform: translate3d(calc(-1 * var(--time-shift, 0px)), 0, 0);
+}
+.chat-msg {
+  position: relative;
+  align-self: stretch;
+  width: 100%;
+  max-width: 100%;
+}
+.chat-bubble-wrap {
+  position: relative;
+  display: flex;
+  max-width: 80%;
+}
+.chat-time-reveal {
+  position: absolute;
+  left: 100%;
+  top: 50%;
+  width: 58px;
+  padding-left: 12px;
+  box-sizing: border-box;
+  transform: translate3d(calc(-1 * var(--time-shift, 0px)), -50%, 0);
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+}
+body.is-chat .chat-view.is-revealing .chat-time-reveal { opacity: 1; }
+body.is-chat .chat-view.is-snap-back .chat-msg.is-mine .chat-bubble-wrap,
+body.is-chat .chat-view.is-snap-back .chat-msg.is-mine .chat-meta,
+body.is-chat .chat-view.is-snap-back .chat-time-reveal {
+  transition: transform 0.32s cubic-bezier(0.2, 0.9, 0.25, 1.15), opacity 0.24s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  body.is-chat .chat-view.is-snap-back .chat-msg.is-mine .chat-bubble-wrap,
+  body.is-chat .chat-view.is-snap-back .chat-msg.is-mine .chat-meta,
+  body.is-chat .chat-view.is-snap-back .chat-time-reveal { transition: none; }
+}
+
+/* v43: one small dot on the corner of the latest message of mine the other person read. */
+.chat-read-dot {
+  position: absolute;
+  left: -4px;
+  bottom: -3px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #3ddc97;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.92), 0 1px 3px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}

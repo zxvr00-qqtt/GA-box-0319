@@ -24,6 +24,7 @@ import { createLocationConsent, isConsentPlayer } from "./location-consent.js";
 import { MEDIA_LABELS } from "./media.js";
 import { createChatLive } from "./chat-live.js";
 import { attachComposeToViewport } from "./chat-keyboard.js";
+import { attachTimeReveal } from "./chat-time-swipe.js";
 import { parseChatGameText, DUEL_KIND_NAMES } from "./duel.js";
 import { getPushPref, enablePush, disablePush, isPushSupported, isIOS, isStandalone } from "./push.js";
 
@@ -45,6 +46,7 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
   let renderToken = 0;
   let readTimer = 0;
   let detachKeyboard = null;
+  let detachTimeReveal = null;
   let detachExtras = null;
 
   /* ---------- unread ---------- */
@@ -369,11 +371,15 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
 
   function messageHtml(msg, me, readId) {
     const mine = msg.sender === me;
+    // v43: the time is hidden on the right and slides in when the list is dragged left;
+    // 「已讀」 text is replaced by one small dot on the latest read message of mine.
     const state = msg.failed
       ? `<button type="button" class="chat-retry" data-retry="${escapeHtml(msg.id)}">沒送出，點一下重試</button>`
       : msg.pending
         ? `<span class="faint">傳送中…</span>`
-        : `<span class="faint">${escapeHtml(formatChatTime(msg.createdAt))}</span>${msg.id === readId ? `<span class="chat-read">已讀</span>` : ""}`;
+        : "";
+    const time = formatChatTime(msg.createdAt);
+    const readMark = mine && msg.id === readId ? `<span class="chat-read-dot" role="img" aria-label="已讀" title="已讀"></span>` : "";
     const isMedia = ["image", "video", "audio", "location"].includes(msg.kind);
     const game = isMedia ? null : parseChatGameText(msg.text);
     const bubble = isMedia
@@ -384,8 +390,9 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
           ? `<div class="chat-bubble chat-game-line" data-duel-go role="button" tabindex="0">${escapeHtml(msg.text)}</div>`
           : `<div class="chat-bubble">${escapeHtml(msg.text)}</div>`;
     return `<li class="chat-msg ${mine ? "is-mine" : "is-theirs"}${game ? " is-game" : ""}${isMedia ? ` is-media is-${msg.kind}` : ""}${msg.pending ? " is-pending" : ""}${msg.failed ? " is-failed" : ""}" data-id="${escapeHtml(msg.id)}">
-      ${bubble}
-      <div class="chat-meta">${state}</div>
+      <div class="chat-bubble-wrap">${bubble}${readMark}</div>
+      ${state ? `<div class="chat-meta">${state}</div>` : ""}
+      <span class="chat-time-reveal" aria-hidden="true">${escapeHtml(time)}</span>
     </li>`;
   }
 
@@ -646,6 +653,8 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
       onMedia: (payload) => sendMediaPayload(convo, payload),
       onLocation: (loc) => queueExtra(convo, { text: MEDIA_LABELS.location, kind: "location", loc }),
     });
+    detachTimeReveal?.();
+    detachTimeReveal = attachTimeReveal(view.querySelector(".chat-view"));
     detachKeyboard?.();
     detachKeyboard = attachComposeToViewport(form, {
       onOpen: () => {
@@ -674,6 +683,8 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
     detachExtras = null;
     detachKeyboard?.();
     detachKeyboard = null;
+    detachTimeReveal?.();
+    detachTimeReveal = null;
     document.body.classList.remove("is-chat");
     const extra = document.getElementById("btn-extra");
     if (extra?.dataset.bell) {

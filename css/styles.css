@@ -4354,7 +4354,7 @@ body.is-chat .chat-view.is-snap-back .chat-time-reveal {
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  background: #3ddc97;
+  background: #6366f1; /* v44: indigo (was mint #3ddc97); brightened from #4f46e5 for the dark purple wallpaper */
   box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.92), 0 1px 3px rgba(0, 0, 0, 0.45);
   pointer-events: none;
 }

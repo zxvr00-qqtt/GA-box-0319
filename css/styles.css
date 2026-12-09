@@ -4358,3 +4358,17 @@ body.is-chat .chat-view.is-snap-back .chat-time-reveal {
   box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.92), 0 1px 3px rgba(0, 0, 0, 0.45);
   pointer-events: none;
 }
+
+/* v46: URLs in chat text are plain underlined links (no preview card). */
+.chat-bubble .chat-link {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  -webkit-touch-callout: default;
+}
+.is-theirs .chat-bubble .chat-link { color: #c7d2fe; }
+.is-mine .chat-bubble .chat-link { color: #1a0b16; }
+.chat-bubble .chat-link:active { opacity: 0.7; }

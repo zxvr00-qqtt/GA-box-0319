@@ -25,6 +25,7 @@ import { MEDIA_LABELS } from "./media.js";
 import { createChatLive } from "./chat-live.js";
 import { attachComposeToViewport } from "./chat-keyboard.js";
 import { attachTimeReveal } from "./chat-time-swipe.js";
+import { linkifyChatText } from "./chat-links.js";
 import { parseChatGameText, DUEL_KIND_NAMES } from "./duel.js";
 import { getPushPref, enablePush, disablePush, isPushSupported, isIOS, isStandalone } from "./push.js";
 
@@ -388,7 +389,7 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
         ? `<div class="chat-bubble chat-card"><span class="chat-card-icon">🎲</span><span class="chat-card-text"><strong>${escapeHtml(mine ? "你發出對戰邀請" : `${nameOf(msg.sender)} 邀請你對戰`)}</strong><span>${escapeHtml(DUEL_KIND_NAMES[game.kind])}・兩支手機連線</span></span><button type="button" class="chat-card-btn" data-duel-go>${mine ? "查看" : "加入"}</button></div>`
         : game?.type === "result"
           ? `<div class="chat-bubble chat-game-line" data-duel-go role="button" tabindex="0">${escapeHtml(msg.text)}</div>`
-          : `<div class="chat-bubble">${escapeHtml(msg.text)}</div>`;
+          : `<div class="chat-bubble">${linkifyChatText(msg.text)}</div>`;
     return `<li class="chat-msg ${mine ? "is-mine" : "is-theirs"}${game ? " is-game" : ""}${isMedia ? ` is-media is-${msg.kind}` : ""}${msg.pending ? " is-pending" : ""}${msg.failed ? " is-failed" : ""}" data-id="${escapeHtml(msg.id)}">
       <div class="chat-bubble-wrap">${bubble}${readMark}</div>
       ${state ? `<div class="chat-meta">${state}</div>` : ""}

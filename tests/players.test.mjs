@@ -198,3 +198,28 @@ assert(!(store.setScope("nobody") !== "greace"), "an unknown scope is ignored");
 }
 
 console.log("players tests ok");
+
+/* ---- v45: LISA is a third player, same as GREACE and MARISA ---- */
+{
+  const { PLAYERS: clientPlayers, PLAYER_IDS, isPlayerId } = await import("../js/auth.js");
+  const { PLAYERS: workerPlayers } = await import("../worker/index.js");
+  const { CHAT_CONVOS, convosFor, canOpenConvo, nameOf } = await import("../js/chat.js");
+  const { CONSENT_PLAYERS, isConsentPlayer } = await import("../js/location-consent.js");
+  const { WALLPAPER_IDENTITIES } = await import("../worker/wallpaper.js");
+  assert(PLAYER_IDS.includes("lisa") && clientPlayers.find((p) => p.id === "lisa")?.name === "LISA", "client knows LISA");
+  assert(workerPlayers.lisa?.name === "LISA" && workerPlayers.lisa?.secret === "LISA_PIN", "worker knows LISA and her secret name");
+  assert(CHAT_CONVOS.includes("lisa") && convosFor("D").includes("lisa") && convosFor("lisa").join() === "lisa", "LISA has her own D chat");
+  assert(!canOpenConvo("lisa", "greace") && !canOpenConvo("greace", "lisa") && !canOpenConvo("marisa", "lisa"), "players cannot open LISA's chat, nor she theirs");
+  assert(nameOf("lisa") === "LISA", "LISA display name");
+  assert(isConsentPlayer("lisa") && CONSENT_PLAYERS.length === 3, "LISA gets the location question");
+  assert(WALLPAPER_IDENTITIES.includes("lisa"), "LISA can store a wallpaper");
+  store.setScope("lisa");
+  assert(store.getScope() === "lisa", "LISA has her own content scope");
+  store.addItem("truth", "只有 LISA 有", 1);
+  store.setScope("greace");
+  assert(!store.getPools().some((p) => p.items.some((i) => i.text === "只有 LISA 有")), "GREACE does not see LISA's item");
+  store.setScope("marisa");
+  assert(!store.getPools().some((p) => p.items.some((i) => i.text === "只有 LISA 有")), "MARISA does not see LISA's item");
+  assert(wishCacheKey("lisa") === "task-game-box-wishes-v2:lisa", "LISA's wish cache is separate");
+  console.log("v45 LISA checks ok");
+}

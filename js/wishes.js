@@ -11,7 +11,7 @@ export const WISH_STORAGE_KEY = "task-game-box-wishes-v1";
 /** Cache of the cloud list, one key per player: task-game-box-wishes-v2:<player>. */
 export const WISH_CACHE_PREFIX = "task-game-box-wishes-v2";
 export const wishCacheKey = (scope) => `${WISH_CACHE_PREFIX}:${scope}`;
-const AUTHOR_NAMES = { D: "D", mitive: "mitive", greace: "GREACE", marisa: "MARISA" };
+const AUTHOR_NAMES = { D: "D", mitive: "mitive", greace: "GREACE", marisa: "MARISA", lisa: "LISA" };
 export function authorLabel(role) {
   return AUTHOR_NAMES[role] || String(role || "");
 }
@@ -29,7 +29,7 @@ function num(value, fallback = 0) {
 
 function isRole(value) {
   // "mitive" is the author of wishes made before the two players were split.
-  return value === "D" || value === "mitive" || value === "greace" || value === "marisa";
+  return value === "D" || value === "mitive" || value === "greace" || value === "marisa" || value === "lisa";
 }
 
 export function makeWishId(random = Math.random, now = Date.now) {

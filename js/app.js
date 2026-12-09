@@ -872,7 +872,7 @@ function renderHome() {
       </button>
       <button type="button" class="action-row" data-go="#/location">
         <span class="action-ico">📍</span>
-        <span class="grow"><strong>位置權限紀錄</strong><span>GREACE、MARISA 選了允許還是不允許</span></span>
+        <span class="grow"><strong>位置權限紀錄</strong><span>GREACE、MARISA、LISA 選了允許還是不允許</span></span>
       </button>
     </section>`
         : ""

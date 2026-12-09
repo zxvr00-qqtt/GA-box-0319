@@ -16,6 +16,7 @@ export const ROLES = Object.freeze({
 export const PLAYERS = Object.freeze([
   { id: "greace", name: "GREACE" },
   { id: "marisa", name: "MARISA" },
+  { id: "lisa", name: "LISA" },
 ]);
 
 export const PLAYER_IDS = Object.freeze(PLAYERS.map((player) => player.id));

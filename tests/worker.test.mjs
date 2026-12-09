@@ -44,7 +44,8 @@ function makeEnv() {
   seed.run("main", 8, JSON.stringify(docFor("legacy")));
   seed.run("greace", 8, JSON.stringify(docFor("greace-seed")));
   seed.run("marisa", 8, JSON.stringify(docFor("marisa-seed")));
-  return { d1, env: { DB: { prepare: d1.prepare }, D_PIN: "4321", GREACE_PIN: "1111", MARISA_PIN: "2222", TOKEN_KEY: "unit-test-key" } };
+  return { d1, env: { DB: { prepare: d1.prepare }, D_PIN: "4321", GREACE_PIN: "1111", MARISA_PIN: "2222",
+  LISA_PIN: "3333", TOKEN_KEY: "unit-test-key" } };
 }
 
 const origin = "https://zxvr00-qqtt.github.io";
@@ -91,6 +92,9 @@ const tokG = r.data.token;
 r = await login(env, "mitive", "2222");
 assert(r.data.player === "marisa" && r.data.name === "MARISA", "the other PIN is MARISA");
 const tokM = r.data.token;
+r = await login(env, "mitive", "3333");
+assert(r.data.player === "lisa" && r.data.name === "LISA", "v45: LISA's PIN under mitive is LISA");
+const tokL = r.data.token;
 assert((await login(env, "D", "1111")).res.status === 401, "a player PIN does not log in as D");
 assert((await login(env, "mitive", "4321")).res.status === 401, "D's PIN does not log in as a player");
 assert((await login(env, "mitive", "0000")).res.status === 401, "wrong PIN is 401");
@@ -117,6 +121,12 @@ res = await call(env, "GET", "/content?player=greace", { token: tokG + "x" });
 assert(res.status === 401, "tampered token is rejected");
 res = await call(env, "GET", "/content?player=nobody", { token: tokD });
 assert(res.status === 404, "unknown player is 404");
+res = await call(env, "GET", "/content?player=lisa", { token: tokG });
+assert(res.status === 403, "v45: GREACE cannot read LISA's content");
+res = await call(env, "GET", "/content?player=greace", { token: tokL });
+assert(res.status === 403, "v45: LISA cannot read GREACE's content");
+res = await call(env, "GET", "/content?player=lisa", { token: tokD });
+assert(res.status === 404, "v45: LISA has no content until it is seeded");
 
 // ---- content writes: D only, one player at a time, versions per player
 res = await call(env, "PUT", "/content?player=greace", { token: tokG, body: { content: docFor("hack") } });

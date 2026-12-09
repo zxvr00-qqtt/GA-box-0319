@@ -13,7 +13,7 @@ import { escapeHtml } from "./games.js";
 import { formatChatDay, formatChatTime, nameOf } from "./chat.js";
 
 export const CONSENT_KEY = "task-game-box-location-choice-v1";
-export const CONSENT_PLAYERS = Object.freeze(["greace", "marisa"]);
+export const CONSENT_PLAYERS = Object.freeze(["greace", "marisa", "lisa"]);
 
 export function isConsentPlayer(identity) {
   return CONSENT_PLAYERS.includes(identity);
@@ -212,7 +212,7 @@ export function locationLogHtml(data) {
   const players = data?.players || {};
   const log = data?.log || [];
   return `
-    <p class="hint">這裡只記錄 GREACE、MARISA 在 App 裡選了「允許」或「不允許」，以及系統那邊最後的定位權限。App 不會追蹤任何人的位置；你只會看到她們自己按聊天裡「位置」傳給你的那幾筆。</p>
+    <p class="hint">這裡只記錄 GREACE、MARISA、LISA 在 App 裡選了「允許」或「不允許」，以及系統那邊最後的定位權限。App 不會追蹤任何人的位置；你只會看到她們自己按聊天裡「位置」傳給你的那幾筆。</p>
     <div class="loc-cards">${CONSENT_PLAYERS.map((id) => playerCard(id, players[id])).join("")}</div>
     <h3 class="loc-log-title">選擇紀錄</h3>
     ${
@@ -227,7 +227,7 @@ export function locationLogHtml(data) {
       </li>`
             )
             .join("")}</ul>`
-        : `<p class="faint">還沒有紀錄。GREACE、MARISA 登入後會各被問一次。</p>`
+        : `<p class="faint">還沒有紀錄。GREACE、MARISA、LISA 登入後會各被問一次。</p>`
     }`;
 }
 

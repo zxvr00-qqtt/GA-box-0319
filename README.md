@@ -17,13 +17,13 @@ https://zxvr00-qqtt.github.io/GA-box-0319/
 
 若畫面或遊戲程式有更新，頂部會出現「有新版本，點此更新」，點一下即可。
 
-## 兩位玩家：GREACE 和 MARISA
+## 三位玩家：GREACE、MARISA 和 LISA（v45 加入）
 
-登入畫面只有一個入口（D 或 mitive），由輸入的 PIN 決定是誰：GREACE 或 MARISA。App 會在原本顯示「mitive」的地方顯示玩家名字。
+登入畫面只有一個入口（D 或 mitive），由輸入的 PIN 決定是誰：GREACE、MARISA 或 LISA。App 會在原本顯示「mitive」的地方顯示玩家名字。
 
 - 題庫、遊戲設定、一番賞設定都是每位玩家各一份，D 可以分別設定。
-- D 在「題庫管理」、「遊戲設定」、一番賞設定、許願池（以及首頁）最上面用 **GREACE / MARISA** 開關選擇現在設定的是誰。自動同步只會寫入選到的那位玩家的內容，版本與衝突檢查也各自獨立。
-- 許願池也是每位玩家一份，存在雲端。玩家只看得到、也只管得到自己的願望；D 用開關看兩個人的。
+- D 在「題庫管理」、「遊戲設定」、一番賞設定、許願池（以及首頁）最上面用 **GREACE / MARISA / LISA** 開關選擇現在設定的是誰。自動同步只會寫入選到的那位玩家的內容，版本與衝突檢查也各自獨立。
+- 許願池也是每位玩家一份，存在雲端。玩家只看得到、也只管得到自己的願望；D 用開關看每一位的。
 - 玩家的手機打開 App 時會取得自己的題庫；題庫更新後重新打開或按「更新題庫」就會拿到。
 
 ## 對方怎麼更新題庫
@@ -110,7 +110,7 @@ D 改完並同步到雲端後：
 
 ## 雲端（Cloudflare Worker + D1）
 
-Worker `game-hub-api`（程式碼在 `worker/index.js`）綁定 D1 資料庫 `game-hub`。PIN 與簽章金鑰都放在 Worker 的 secret（`D_PIN`、`GREACE_PIN`、`MARISA_PIN`、`TOKEN_KEY`），不在程式碼裡。
+Worker `game-hub-api`（程式碼在 `worker/index.js`）綁定 D1 資料庫 `game-hub`。PIN 與簽章金鑰都放在 Worker 的 secret（`D_PIN`、`GREACE_PIN`、`MARISA_PIN`、`LISA_PIN`、`TOKEN_KEY`），不在程式碼裡。
 
 | 路徑 | 說明 |
 | --- | --- |

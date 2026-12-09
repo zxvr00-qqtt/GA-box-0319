@@ -36,7 +36,7 @@ export const KIND_NAMES = Object.freeze({ liar: "骰鐘吹牛", compare: "比大
 export const INVITE_TTL_MS = 10 * 60 * 1000;
 export const IDLE_TTL_MS = 30 * 60 * 1000;
 export const COMPARE_DICE = 3;
-const NAMES = { D: "D", greace: "GREACE", marisa: "MARISA" };
+const NAMES = { D: "D", greace: "GREACE", marisa: "MARISA", lisa: "LISA" };
 const OPEN_STATES = new Set(["invited", "playing"]);
 const MAX_PENALTY_ITEMS = 300;
 

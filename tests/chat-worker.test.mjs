@@ -63,6 +63,7 @@ const env = {
   D_PIN: "4321",
   GREACE_PIN: "1111",
   MARISA_PIN: "2222",
+  LISA_PIN: "3333",
   TOKEN_KEY: "unit-test-key",
   VAPID_PRIVATE_JWK: JSON.stringify(privJwk),
   VAPID_PUBLIC: b64u(pubRaw),
@@ -98,7 +99,7 @@ assert(!isAllowedPushEndpoint("http://fcm.googleapis.com/x"), "plain http refuse
 /* ---- access control ---- */
 assert((await call("GET", "/chat/convos")).status === 401, "needs login");
 const dConvos = await call("GET", "/chat/convos", { as: "D" });
-assert(dConvos.status === 200 && dConvos.data.convos.map((c) => c.id).join() === "greace,marisa", "D lists both conversations");
+assert(dConvos.status === 200 && dConvos.data.convos.map((c) => c.id).join() === "greace,marisa,lisa", "D lists all three conversations");
 const gConvos = await call("GET", "/chat/convos", { as: "greace" });
 assert(gConvos.data.convos.length === 1 && gConvos.data.convos[0].id === "greace" && gConvos.data.convos[0].peer === "D", "GREACE lists only hers");
 for (const [as, convo] of [["marisa", "greace"], ["greace", "marisa"]]) {

@@ -62,7 +62,8 @@ function fakeR2() {
 }
 
 const r2 = fakeR2();
-const env = { DB: fakeD1(), MEDIA: r2, D_PIN: "4321", GREACE_PIN: "1111", MARISA_PIN: "2222", TOKEN_KEY: "unit-test-key" };
+const env = { DB: fakeD1(), MEDIA: r2, D_PIN: "4321", GREACE_PIN: "1111", MARISA_PIN: "2222",
+  LISA_PIN: "3333", TOKEN_KEY: "unit-test-key" };
 const tok = { D: await signToken(env, "D"), greace: await signToken(env, "greace"), marisa: await signToken(env, "marisa") };
 const origin = "https://zxvr00-qqtt.github.io";
 const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9, 1, 2, 3, 4]);

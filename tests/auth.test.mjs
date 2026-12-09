@@ -37,7 +37,7 @@ assert(isOwnerRole() === false, "players are not the owner");
 assert(setSession("mitive", "someone-else").userId === null, "an unknown player id is not kept");
 assert(setSession("D", "greace").userId === null, "D never carries a player id");
 
-assert(PLAYERS.map((p) => p.name).join() === "GREACE,MARISA" && PLAYER_IDS.join() === "greace,marisa", "two named players");
+assert(PLAYERS.map((p) => p.name).join() === "GREACE,MARISA,LISA" && PLAYER_IDS.join() === "greace,marisa,lisa", "three named players");
 assert(isPlayerId("marisa") && !isPlayerId("D") && !isPlayerId("main"), "player ids");
 assert(playerName("greace") === "GREACE" && playerName("marisa") === "MARISA" && playerName("x") === "", "player names");
 assert(isRole("D") && isRole("mitive") && !isRole("greace"), "login entry roles are still D and mitive");

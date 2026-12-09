@@ -11,7 +11,7 @@
  */
 export const WALLPAPER_LIMIT = 4 * 1024 * 1024;
 export const WALLPAPER_DEFAULTS = Object.freeze({ overlay: 40, blur: 0, scale: 1, fx: 0.5, fy: 0.5 });
-export const WALLPAPER_IDENTITIES = Object.freeze(["D", "greace", "marisa"]);
+export const WALLPAPER_IDENTITIES = Object.freeze(["D", "greace", "marisa", "lisa"]);
 export const WALLPAPER_KINDS = Object.freeze({ app: "app", chat: "chat" });
 export const WALLPAPER_PREFIX = Object.freeze({ app: "wallpaper/", chat: "wallpaper-chat/" });
 export const WALLPAPER_SCALE_MIN = 0.1;

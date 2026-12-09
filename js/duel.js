@@ -6,7 +6,7 @@ import { minNextBid, validateBid, formatBid } from "./liar-dice.js";
 
 export const DUEL_KINDS = Object.freeze(["liar", "compare"]);
 export const DUEL_KIND_NAMES = Object.freeze({ liar: "骰鐘吹牛", compare: "比大小" });
-const NAMES = { D: "D", greace: "GREACE", marisa: "MARISA" };
+const NAMES = { D: "D", greace: "GREACE", marisa: "MARISA", lisa: "LISA" };
 
 export function duelName(identity) {
   return NAMES[identity] || identity || "";

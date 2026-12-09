@@ -69,7 +69,8 @@ const chatNs = {
 
 const d1 = fakeD1();
 const r2 = fakeR2();
-const env = { DB: { prepare: d1.prepare }, CHAT: chatNs, MEDIA: r2, D_PIN: "4321", GREACE_PIN: "1111", MARISA_PIN: "2222", TOKEN_KEY: "unit-test-key" };
+const env = { DB: { prepare: d1.prepare }, CHAT: chatNs, MEDIA: r2, D_PIN: "4321", GREACE_PIN: "1111", MARISA_PIN: "2222",
+  LISA_PIN: "3333", TOKEN_KEY: "unit-test-key" };
 const tok = { D: await signToken(env, "D"), greace: await signToken(env, "greace"), marisa: await signToken(env, "marisa") };
 const origin = "https://zxvr00-qqtt.github.io";
 

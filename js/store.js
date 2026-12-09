@@ -8,7 +8,7 @@ const CONTENT_SYNC_KEY = "task-game-box-content-sync-v1";
 const OWNER_KEY = "task-game-box-owner-v1";
 const WHEEL_STATE_KEY = "task-game-box-wheel-state-v1";
 const SLOT_STATE_KEY = "task-game-box-slot-state-v1";
-const SCOPE_ORDER = ["greace", "marisa"];
+const SCOPE_ORDER = ["greace", "marisa", "lisa"];
 const DEFAULT_SCOPE = SCOPE_ORDER[0];
 
 /**

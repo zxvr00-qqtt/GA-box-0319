@@ -141,7 +141,7 @@ export function createWishViews({
       ${list}
       <p class="hint">${
         isD
-          ? "兩位玩家各有自己的許願池，用上面的開關切換。他們只看得到自己的。"
+          ? "每位玩家各有自己的許願池，用上面的開關切換。他們只看得到自己的。"
           : "願望存在雲端，只有你和 D 看得到。換手機登入也還在。"
       }</p>`;
       view.querySelector("textarea").value = draft;

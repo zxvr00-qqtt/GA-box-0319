@@ -2,8 +2,8 @@
  * Chat helpers with no DOM: who talks to whom, Taipei time labels, merging pages.
  * Conversations are named after the player: "greace" is D <-> GREACE.
  */
-export const CHAT_CONVOS = Object.freeze(["greace", "marisa"]);
-export const CHAT_NAMES = Object.freeze({ D: "D", greace: "GREACE", marisa: "MARISA" });
+export const CHAT_CONVOS = Object.freeze(["greace", "marisa", "lisa"]);
+export const CHAT_NAMES = Object.freeze({ D: "D", greace: "GREACE", marisa: "MARISA", lisa: "LISA" });
 export const MAX_CHAT_TEXT = 1000;
 
 /** The signed-in identity: "D", or the player id. */

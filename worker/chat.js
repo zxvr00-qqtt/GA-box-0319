@@ -27,7 +27,7 @@
  * and sent one position. Nothing here (or anywhere) tracks anyone.
  */
 
-export const CHAT_CONVOS = Object.freeze(["greace", "marisa"]);
+export const CHAT_CONVOS = Object.freeze(["greace", "marisa", "lisa"]);
 export const MAX_CHAT_TEXT = 1000;
 const PAGE_DEFAULT = 30;
 const PAGE_MAX = 100;

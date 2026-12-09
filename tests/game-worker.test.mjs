@@ -178,6 +178,7 @@ const env = {
   D_PIN: "4321",
   GREACE_PIN: "1111",
   MARISA_PIN: "2222",
+  LISA_PIN: "3333",
   TOKEN_KEY: "unit-test-key",
 };
 const tok = { D: await signToken(env, "D"), greace: await signToken(env, "greace"), marisa: await signToken(env, "marisa") };

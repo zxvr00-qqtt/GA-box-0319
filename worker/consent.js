@@ -10,7 +10,7 @@
  * GET /location-consent   player: { consent }   D: { players: { greace, marisa }, log }
  * PUT /location-consent   player only: { choice: "allow"|"deny", permission, device? }
  */
-export const CONSENT_PLAYERS = Object.freeze(["greace", "marisa"]);
+export const CONSENT_PLAYERS = Object.freeze(["greace", "marisa", "lisa"]);
 const CHOICES = ["allow", "deny"];
 const PERMISSIONS = ["granted", "denied", "prompt", "unavailable", "unknown"];
 const LOG_PER_PLAYER = 100;

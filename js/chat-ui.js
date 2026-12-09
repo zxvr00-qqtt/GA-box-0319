@@ -199,7 +199,7 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
   function bannerHtml() {
     const identity = getIdentity();
     const n = unreadTotal();
-    const sub = identity === "D" ? "和 GREACE、MARISA 私聊" : "和 D 私聊";
+    const sub = identity === "D" ? "和 GREACE、MARISA、LISA 私聊" : "和 D 私聊";
     return `<button type="button" class="chat-banner" data-go="#/chat">
       <span class="chat-banner-icon">${CHAT_ICON}</span>
       <span class="chat-banner-text"><strong>聊天</strong><span>${escapeHtml(sub)}</span></span>

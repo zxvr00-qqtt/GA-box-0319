@@ -37,6 +37,7 @@ const MAX_WISHES_PER_PLAYER = 200;
 export const PLAYERS = Object.freeze({
   greace: { name: "GREACE", secret: "GREACE_PIN" },
   marisa: { name: "MARISA", secret: "MARISA_PIN" },
+  lisa: { name: "LISA", secret: "LISA_PIN" },
 });
 
 import { handleChatRoutes } from "./chat.js";

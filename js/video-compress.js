@@ -6,7 +6,11 @@
  *     canvas and handed to a VideoEncoder; the AAC audio of the original is copied over untouched (read with
  *     the tiny MP4 reader below), and js/vendor/mp4-muxer.mjs writes the new MP4.
  *  2. Fallback: canvas.captureStream + MediaRecorder, real time (a 2 minute clip takes 2 minutes).
- *  3. If both fail: the original is sent when it is at most 20 MB, otherwise a friendly error.
+ *  3. If both fail: the original is sent when it is at most 25 MB (the Worker's limit), otherwise a friendly error.
+ *
+ * v47: MARISA's iPhone sat at 「壓縮中 0%」. The <video> used for compression was parked off-screen
+ * (left: -9999px, opacity 0), and iOS does not load or play such videos; waiting for its metadata had no
+ * timeout. Now the <video> stays inside the viewport (1px, nearly transparent), and every wait has a timeout.
  *
  * Small clips that are already about this size skip the re-encode.
  */
@@ -22,11 +26,42 @@ export const VIDEO_TARGET = Object.freeze({
   skipTotalBps: 1_500_000,
   // the longest we will read from the phone (2 minutes of 4K is a few hundred MB)
   maxRawBytes: 1_500_000_000,
-  // an unprocessed original is only sent when it is small enough
-  originalMaxBytes: 20 * 1024 * 1024,
+  // an unprocessed original is only sent when it is small enough (the Worker accepts videos up to 25 MB)
+  originalMaxBytes: MEDIA_LIMITS.video,
   playbackRate: 2, // starting speed; it slows down by itself when frames get skipped
   minPlaybackRate: 1,
 });
+
+/** v47 timeouts (ms): every wait in the compression has a limit, so the dialog can never sit still forever. */
+export const VIDEO_TIMEOUTS = Object.freeze({
+  metadata: 9000, // waiting for the hidden <video> to load its metadata
+  play: 8000, // waiting for play() to start
+  stall: 7000, // no new frame for this long = stalled (was 20 s)
+  flush: 14000, // waiting for the encoder to finish its queue
+  recorderStop: 6000, // waiting for MediaRecorder to hand over its data
+});
+
+/**
+ * Resolve/reject with `promise`, but reject with `onTimeout()` after `ms`, or as cancelled when `signal` aborts.
+ * `promise` may be undefined (e.g. play() returns nothing on very old browsers): then it resolves at once.
+ */
+export function withLimit(promise, ms, onTimeout, signal) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (fn, v) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener?.("abort", onAbort);
+      fn(v);
+    };
+    const onAbort = () => finish(reject, abortError());
+    const timer = setTimeout(() => finish(reject, onTimeout()), ms);
+    if (signal?.aborted) return onAbort();
+    signal?.addEventListener?.("abort", onAbort, { once: true });
+    Promise.resolve(promise).then((v) => finish(resolve, v), (e) => finish(reject, e));
+  });
+}
 
 export class VideoProblem extends Error {
   constructor(message, code = "problem") {
@@ -283,21 +318,71 @@ async function pickVideoConfig(w, h) {
   return null;
 }
 
-function openVideo(file) {
+/**
+ * A <video> for reading a picked clip. v47: it stays inside the viewport, 1px and almost transparent.
+ * Before, it sat at left: -9999px with opacity 0, and iOS Safari / the home-screen app may never load a
+ * video that is off-screen or fully invisible, which left 「壓縮中 0%」 stuck forever.
+ */
+export const HIDDEN_VIDEO_STYLE =
+  "position:fixed;right:0;bottom:0;width:1px;height:1px;opacity:0.01;pointer-events:none;z-index:-1;";
+
+function openVideo(file, signal) {
   const url = URL.createObjectURL(file);
   const video = document.createElement("video");
   video.muted = true;
+  video.defaultMuted = true;
   video.playsInline = true;
   video.preload = "auto";
   video.setAttribute("playsinline", "");
-  video.style.cssText = "position:fixed;left:-9999px;top:0;width:2px;height:2px;opacity:0;pointer-events:none";
+  video.setAttribute("muted", "");
+  video.setAttribute("aria-hidden", "true");
+  video.style.cssText = HIDDEN_VIDEO_STYLE;
   document.body.appendChild(video);
-  const ready = new Promise((resolve, reject) => {
+  let timer = null;
+  let onAbort = null;
+  const loaded = new Promise((resolve, reject) => {
     video.onloadedmetadata = () => resolve(video);
     video.onerror = () => reject(new VideoProblem("這支影片讀不出來。", "unreadable"));
+    timer = setTimeout(() => reject(new VideoProblem("影片載入逾時", "load-timeout")), VIDEO_TIMEOUTS.metadata);
+    onAbort = () => reject(abortError());
+    signal?.addEventListener?.("abort", onAbort, { once: true });
+  });
+  const ready = loaded.finally(() => {
+    clearTimeout(timer);
+    if (onAbort) signal?.removeEventListener?.("abort", onAbort);
   });
   video.src = url;
-  return { video, ready, close: () => { video.pause(); video.removeAttribute("src"); video.load?.(); video.remove(); URL.revokeObjectURL(url); } };
+  try {
+    video.load?.();
+  } catch {
+    // some browsers load by themselves
+  }
+  const close = () => {
+    clearTimeout(timer);
+    video.pause();
+    video.removeAttribute("src");
+    try {
+      video.load?.();
+    } catch {
+      // ignore
+    }
+    video.remove();
+    URL.revokeObjectURL(url);
+  };
+  // on timeout or error the element and its object URL go away right here (the caller's finally may never run)
+  ready.catch(() => close());
+  return { video, ready, close };
+}
+
+/** play() that cannot hang: rejects when the browser refuses, or when it has not started after a few seconds. */
+function startPlayback(video) {
+  let p;
+  try {
+    p = video.play();
+  } catch (err) {
+    return Promise.reject(err);
+  }
+  return withLimit(p, VIDEO_TIMEOUTS.play, () => new VideoProblem("video did not start", "stalled"));
 }
 
 /* ------------------------------------------------------------------ path 1: WebCodecs */
@@ -322,7 +407,7 @@ async function compressWithWebCodecs(file, { w, h, dur, onProgress, signal }) {
     firstTimestampBehavior: "cross-track-offset",
   });
 
-  const opened = openVideo(file);
+  const opened = openVideo(file, signal);
   let encoder = null;
   let failure = null;
   const stats = { frames: 0, rate: VIDEO_TARGET.playbackRate };
@@ -358,7 +443,7 @@ async function compressWithWebCodecs(file, { w, h, dur, onProgress, signal }) {
       let finished = false;
       let lastProgressAt = Date.now();
       const watchdog = setInterval(() => {
-        if (Date.now() - lastProgressAt > 20000) done(new VideoProblem("video stalled", "stalled"));
+        if (Date.now() - lastProgressAt > VIDEO_TIMEOUTS.stall) done(new VideoProblem("video stalled", "stalled"));
       }, 2000);
       const done = (err) => {
         if (finished) return;
@@ -411,9 +496,14 @@ async function compressWithWebCodecs(file, { w, h, dur, onProgress, signal }) {
       video.onerror = () => done(new VideoProblem("這支影片讀不出來。", "unreadable"));
       video.playbackRate = rate;
       video.requestVideoFrameCallback(onFrame);
-      video.play().catch((err) => done(err));
+      startPlayback(video).catch((err) => done(err));
     });
-    await encoder.flush();
+    await withLimit(
+      encoder.flush(),
+      VIDEO_TIMEOUTS.flush,
+      () => new VideoProblem("encoder did not finish", "timeout"),
+      signal
+    );
     if (failure) throw failure;
     if (audio) {
       audio.samples.forEach((s, i) => {
@@ -459,7 +549,7 @@ async function compressWithMediaRecorder(file, { w, h, dur, onProgress, signal }
   if (typeof MediaRecorder !== "function" || !HTMLCanvasElement.prototype.captureStream) throw new VideoProblem("no MediaRecorder", "unsupported");
   const mime = pickVideoRecorderMime((t) => MediaRecorder.isTypeSupported(t), navigator.userAgent || "");
   if (!mime) throw new VideoProblem("no mp4 recording", "unsupported");
-  const opened = openVideo(file);
+  const opened = openVideo(file, signal);
   let audioCtx = null;
   try {
     const video = await opened.ready;
@@ -494,7 +584,7 @@ async function compressWithMediaRecorder(file, { w, h, dur, onProgress, signal }
       let finished = false;
       let lastProgressAt = Date.now();
       const watchdog = setInterval(() => {
-        if (Date.now() - lastProgressAt > 20000) done(new VideoProblem("video stalled", "stalled"));
+        if (Date.now() - lastProgressAt > VIDEO_TIMEOUTS.stall) done(new VideoProblem("video stalled", "stalled"));
       }, 2000);
       const done = (err) => {
         if (finished) return;
@@ -518,10 +608,10 @@ async function compressWithMediaRecorder(file, { w, h, dur, onProgress, signal }
       video.playbackRate = 1;
       recorder.start(1000);
       draw();
-      video.play().catch((err) => done(err));
+      startPlayback(video).catch((err) => done(err));
     });
     if (recorder.state !== "inactive") recorder.stop();
-    await stopped;
+    await withLimit(stopped, VIDEO_TIMEOUTS.recorderStop, () => new VideoProblem("recorder did not finish", "timeout"), signal);
     const blob = new Blob(parts, { type: baseMime(mime) });
     if (!blob.size) throw new VideoProblem("empty recording", "unsupported");
     onProgress?.(1);
@@ -547,6 +637,7 @@ export async function prepareVideo(file, { onProgress, signal } = {}) {
   if (file.size > VIDEO_TARGET.maxRawBytes) throw new VideoProblem("這支影片太大了，請錄短一點（最長 2 分鐘）。");
   const mime = baseMime(file.type) || "video/mp4";
   const info = await readVideoInfo(file, 8000);
+  if (signal?.aborted) throw abortError();
   if (info.dur > VIDEO_TARGET.maxMs + 500) throw new VideoProblem("錄影最長 2 分鐘，請剪短一點再傳。", "too-long");
   const plan = info.w && info.h ? planVideo({ ...info, size: file.size, mime }) : { skip: false, w: 0, h: 0 };
   const result = (blob, path, extra = {}) => ({
@@ -576,9 +667,17 @@ export async function prepareVideo(file, { onProgress, signal } = {}) {
         if (err?.code === "cancelled" || signal?.aborted) throw abortError();
         if (err?.code === "too-big") throw err;
         lastError = err;
+        // v47: if the clip cannot even be loaded, the second player would wait for the same thing again
+        if (err?.code === "load-timeout" || err?.code === "unreadable") break;
       }
     }
   }
   if (canFallBack) return result(file, "original", { mime, error: String(lastError?.message || lastError || "") });
-  throw new VideoProblem("這支影片壓不起來，請錄短一點或換一支（最長 2 分鐘）。", "failed");
+  const timedOut = ["load-timeout", "timeout", "stalled"].includes(lastError?.code);
+  throw new VideoProblem(
+    timedOut
+      ? "影片壓縮逾時，而且原檔超過 25MB，請錄短一點或換一支（最長 2 分鐘）。"
+      : "這支影片壓不起來，而且原檔超過 25MB，請錄短一點或換一支（最長 2 分鐘）。",
+    "failed"
+  );
 }

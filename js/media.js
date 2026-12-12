@@ -173,6 +173,12 @@ export function readVideoInfo(file, timeoutMs = 4000) {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);
     const video = document.createElement("video");
+    // v47: keep it inside the viewport (1px, almost transparent). iOS may not load a <video> that is not on the page.
+    video.setAttribute("playsinline", "");
+    video.setAttribute("muted", "");
+    video.setAttribute("aria-hidden", "true");
+    video.style.cssText = "position:fixed;right:0;bottom:0;width:1px;height:1px;opacity:0.01;pointer-events:none;z-index:-1;";
+    document.body?.appendChild(video);
     let finished = false;
     const finish = (info) => {
       if (finished) return;
@@ -180,10 +186,11 @@ export function readVideoInfo(file, timeoutMs = 4000) {
       URL.revokeObjectURL(url);
       video.removeAttribute("src");
       video.load?.();
+      video.remove();
       resolve(info);
     };
     const timer = setTimeout(() => finish({ dur: 0, w: 0, h: 0 }), timeoutMs);
-    video.preload = "metadata";
+    video.preload = "auto";
     video.muted = true;
     video.playsInline = true;
     video.onloadedmetadata = () => {
@@ -195,5 +202,10 @@ export function readVideoInfo(file, timeoutMs = 4000) {
       finish({ dur: 0, w: 0, h: 0 });
     };
     video.src = url;
+    try {
+      video.load?.();
+    } catch {
+      // loads by itself
+    }
   });
 }

@@ -52,20 +52,26 @@ async function readError(response) {
 }
 
 /** Upload a photo, video or voice recording; the Worker stores it and creates the chat message. */
-export async function uploadMedia({ token, convo, id, kind, blob, mime, dur, w, h, fetchImpl = fetch, workerUrl = WORKER_URL } = {}) {
+export async function uploadMedia({ token, convo, id, kind, blob, mime, dur, w, h, fetchImpl, workerUrl = WORKER_URL, onProgress, signal, stallMs = 45000, xhrFactory } = {}) {
   const q = new URLSearchParams({ id, kind });
   if (dur) q.set("dur", String(Math.round(dur)));
   if (w && h) {
     q.set("w", String(w));
     q.set("h", String(h));
   }
+  const url = `${String(workerUrl).replace(/\/+$/, "")}/chat/${encodeURIComponent(convo)}/media?${q}`;
+  // v47: in the browser, XMLHttpRequest reports upload progress and can give up when nothing moves for a while.
+  const makeXhr = xhrFactory || (typeof XMLHttpRequest === "function" ? () => new XMLHttpRequest() : null);
+  if (!fetchImpl && makeXhr) return uploadWithXhr({ url, token, mime, blob, onProgress, signal, stallMs, makeXhr });
+  const doFetch = fetchImpl || fetch;
   let response;
   try {
-    response = await fetchImpl(`${String(workerUrl).replace(/\/+$/, "")}/chat/${encodeURIComponent(convo)}/media?${q}`, {
+    response = await doFetch(url, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": mime },
       body: blob,
       cache: "no-store",
+      ...(signal ? { signal } : {}),
     });
   } catch {
     const err = new Error("連不上伺服器，請檢查網路後再試。");
@@ -75,6 +81,86 @@ export async function uploadMedia({ token, convo, id, kind, blob, mime, dur, w, 
   if (!response.ok) throw await readError(response);
   const data = await response.json();
   return data.message;
+}
+
+const offlineError = (message = "連不上伺服器，請檢查網路後再試。") => {
+  const err = new Error(message);
+  err.offline = true;
+  return err;
+};
+
+function uploadWithXhr({ url, token, mime, blob, onProgress, signal, stallMs, makeXhr }) {
+  return new Promise((resolve, reject) => {
+    const xhr = makeXhr();
+    let settled = false;
+    let stallTimer = null;
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(stallTimer);
+      signal?.removeEventListener?.("abort", onAbort);
+      fn(value);
+    };
+    const armStall = () => {
+      clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => {
+        finish(reject, offlineError("上傳卡住了，請檢查網路後點「重試」。"));
+        try {
+          xhr.abort();
+        } catch {
+          // ignore
+        }
+      }, stallMs);
+    };
+    const onAbort = () => {
+      finish(reject, offlineError("上傳已取消。"));
+      try {
+        xhr.abort();
+      } catch {
+        // ignore
+      }
+    };
+    if (signal?.aborted) return onAbort();
+    signal?.addEventListener?.("abort", onAbort, { once: true });
+    xhr.open("POST", url, true);
+    xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+    xhr.setRequestHeader("Content-Type", mime);
+    if (xhr.upload) {
+      xhr.upload.onprogress = (e) => {
+        armStall();
+        if (e.lengthComputable && e.total > 0) onProgress?.(Math.min(1, e.loaded / e.total));
+      };
+      xhr.upload.onload = () => {
+        armStall();
+        onProgress?.(1);
+      };
+    }
+    xhr.onload = () => {
+      const status = xhr.status;
+      let data = null;
+      try {
+        data = JSON.parse(xhr.responseText);
+      } catch {
+        data = null;
+      }
+      if (status >= 200 && status < 300) {
+        if (!data?.message) return finish(reject, new Error(explainCloudError(status, data)));
+        return finish(resolve, data.message);
+      }
+      const err = new Error(explainCloudError(status, data));
+      err.status = status;
+      finish(reject, err);
+    };
+    xhr.onerror = () => finish(reject, offlineError());
+    xhr.ontimeout = () => finish(reject, offlineError("上傳逾時，請檢查網路後點「重試」。"));
+    xhr.onabort = () => finish(reject, offlineError());
+    armStall();
+    try {
+      xhr.send(blob);
+    } catch {
+      finish(reject, offlineError());
+    }
+  });
 }
 
 /** The stored bytes of one media message, as a Blob. The login rides in a header, so this cannot be an <img src>. */

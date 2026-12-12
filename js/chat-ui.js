@@ -370,6 +370,11 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
     doc.scrollTop = doc.scrollHeight;
   }
 
+  /** v47: while a photo / video / voice is uploading, show how far it got (「傳送中 42%」). */
+  function uploadStateText(msg) {
+    return Number.isFinite(msg.uploadPct) && msg.uploadPct > 0 ? `傳送中 ${Math.min(99, Math.round(msg.uploadPct * 100))}%` : "傳送中…";
+  }
+
   function messageHtml(msg, me, readId) {
     const mine = msg.sender === me;
     // v43: the time is hidden on the right and slides in when the list is dragged left;
@@ -377,7 +382,7 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
     const state = msg.failed
       ? `<button type="button" class="chat-retry" data-retry="${escapeHtml(msg.id)}">沒送出，點一下重試</button>`
       : msg.pending
-        ? `<span class="faint">傳送中…</span>`
+        ? `<span class="faint" data-upload-state="${escapeHtml(msg.id)}">${uploadStateText(msg)}</span>`
         : "";
     const time = formatChatTime(msg.createdAt);
     const readMark = mine && msg.id === readId ? `<span class="chat-read-dot" role="img" aria-label="已讀" title="已讀"></span>` : "";
@@ -510,7 +515,23 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
     if (msg.kind === "image" || msg.kind === "video" || msg.kind === "audio") {
       const payload = media.payloadOf(msg.id);
       if (!payload) throw new Error("這個檔案已經找不到了，請重新選一次。");
-      const saved = await uploadMedia({ token: getToken(), convo, id: msg.id, kind: payload.kind, blob: payload.blob, mime: payload.mime, dur: payload.dur, w: payload.w, h: payload.h });
+      const saved = await uploadMedia({
+        token: getToken(),
+        convo,
+        id: msg.id,
+        kind: payload.kind,
+        blob: payload.blob,
+        mime: payload.mime,
+        dur: payload.dur,
+        w: payload.w,
+        h: payload.h,
+        onProgress: (ratio) => {
+          msg.uploadPct = ratio;
+          // update just this label, so the thread is not repainted on every progress event
+          const label = view.querySelector(`[data-upload-state="${CSS.escape(msg.id)}"]`);
+          if (label) label.textContent = uploadStateText(msg);
+        },
+      });
       media.settle(msg.id);
       return saved;
     }

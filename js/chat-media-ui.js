@@ -325,7 +325,7 @@ export function createChatMedia({ modalRoot, closeModal, toast, getToken, getIde
     const controller = new AbortController();
     modalRoot.innerHTML = `
       <div class="backdrop"></div>
-      <div class="dialog compress-dialog" role="dialog" aria-modal="true" aria-label="壓縮影片">
+      <div class="dialog compress-dialog" role="dialog" aria-modal="true" aria-label="壓縮影片" data-compress-dialog>
         <h3>壓縮影片中${label ? `（${escapeHtml(label)}）` : ""}</h3>
         <p class="faint">先在手機上壓小再傳，兩分鐘的影片大約 18MB。請停在這個畫面。</p>
         <div class="compress-bar"><div class="compress-fill" data-compress-fill></div></div>
@@ -334,7 +334,12 @@ export function createChatMedia({ modalRoot, closeModal, toast, getToken, getIde
       </div>`;
     const fill = modalRoot.querySelector("[data-compress-fill]");
     const pct = modalRoot.querySelector("[data-compress-pct]");
-    modalRoot.querySelector("[data-compress-cancel]").addEventListener("click", () => controller.abort());
+    const cancelBtn = modalRoot.querySelector("[data-compress-cancel]");
+    cancelBtn.addEventListener("click", () => {
+      controller.abort();
+      cancelBtn.disabled = true;
+      cancelBtn.textContent = "取消中…";
+    });
     const paint = (ratio) => {
       const n = Math.max(0, Math.min(100, Math.round(ratio * 100)));
       if (fill) fill.style.width = `${n}%`;

@@ -1206,7 +1206,8 @@ function renderGame(id) {
 
 function render() {
   // The location question stays up through background re-renders (e.g. the content auto-update after login).
-  if (!modalRoot.querySelector("[data-loc-allow]")) closeModal();
+  // v47: the 「壓縮影片中」 dialog too, otherwise a background re-render makes it vanish while the video is still being squeezed.
+  if (!modalRoot.querySelector("[data-loc-allow], [data-compress-dialog]")) closeModal();
   chatViews.leave();
   const nextRoute = parseRoute();
   if (nextRoute.name !== "duelConvo") duelViews.leave();

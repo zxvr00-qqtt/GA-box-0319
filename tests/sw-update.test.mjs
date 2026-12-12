@@ -6,7 +6,7 @@ function assert(cond, msg) {
   if (!cond) throw new Error(msg);
 }
 
-assert(APP_VERSION === "v46" && versionLabel() === "版本 v46", "version label");
+assert(APP_VERSION === "v47" && versionLabel() === "版本 v47", "version label");
 const sw = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
 assert(sw.includes(`const CACHE = "task-game-box-${APP_VERSION}"`), "sw.js CACHE matches APP_VERSION");
 assert(sw.includes('"./js/version.js"') && sw.includes('"./js/sw-update.js"'), "version modules are precached");

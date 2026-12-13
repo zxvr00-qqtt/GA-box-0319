@@ -4113,7 +4113,7 @@ body.is-chat.kb-open .chat-compose { padding-bottom: 6px; }
 .chat-loc .chat-card-btn { padding: 6px 11px; font-size: 0.78rem; }
 .chat-loc-alt { display: block; margin-top: 6px; text-align: center; color: var(--muted); font-size: 0.72rem; text-decoration: underline; }
 
-.chat-viewer { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; background: rgba(0, 0, 0, 0.94); }
+.chat-viewer { position: fixed; inset: 0; z-index: 110; display: grid; place-items: center; background: rgba(0, 0, 0, 0.94); }
 .chat-viewer img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .chat-viewer-close { position: absolute; top: calc(12px + var(--safe-t)); right: 14px; width: 40px; height: 40px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.16); color: #fff; font-size: 1.1rem; cursor: pointer; }
 
@@ -4372,3 +4372,93 @@ body.is-chat .chat-view.is-snap-back .chat-time-reveal {
 .is-theirs .chat-bubble .chat-link { color: #c7d2fe; }
 .is-mine .chat-bubble .chat-link { color: #1a0b16; }
 .chat-bubble .chat-link:active { opacity: 0.7; }
+
+/* ---------- v48: 純色聊天背景 ---------- */
+.wallpaper-modes { margin-top: -6px; }
+.wallpaper-color-preview { background: var(--bg-card); }
+.wallpaper-preview-label.is-dark { color: #1a1226; text-shadow: none; }
+.wallpaper-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  justify-content: center;
+  margin: 6px 0 8px;
+}
+.wallpaper-swatch {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--swatch, transparent);
+  /* thin outline so black and white show against the panel */
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.55), 0 0 0 1px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+.wallpaper-swatch.is-on { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.55), 0 0 0 3px var(--accent); }
+.wallpaper-swatch.is-on::after {
+  content: "✓";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  color: #fff;
+  text-shadow: 0 0 3px #000, 0 0 6px #000;
+}
+.wallpaper-swatch-custom {
+  display: grid;
+  place-items: center;
+  background: conic-gradient(#ff5fa8, #ffd166, #3ddc97, #7c8cff, #b56bff, #ff5fa8);
+  color: #fff;
+  font-size: 1.3rem;
+  font-weight: 800;
+  overflow: hidden;
+}
+.wallpaper-swatch-custom span { text-shadow: 0 0 4px rgba(0, 0, 0, 0.8); pointer-events: none; }
+.wallpaper-swatch-custom input[type="color"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.wallpaper-swatch-names { text-align: center; margin: 0 0 14px !important; }
+
+/* On a light solid colour, the small labels that sit straight on the background turn dark. */
+body.has-chat-color[data-chat-color-light="1"] .chat-time-reveal,
+body.has-chat-color[data-chat-color-light="1"] .chat-meta,
+body.has-chat-color[data-chat-color-light="1"] .chat-meta .faint,
+body.has-chat-color[data-chat-color-light="1"] .chat-empty {
+  color: #1d1430;
+}
+body.has-chat-color[data-chat-color-light="1"] .chat-day span {
+  background: rgba(16, 10, 22, 0.62);
+  color: #f7f1fb;
+}
+
+/* v48: photo viewer zoom / pan and 儲存 */
+.chat-viewer { touch-action: none; overflow: hidden; -webkit-user-select: none; user-select: none; }
+.chat-viewer img { transform-origin: 50% 50%; will-change: transform; -webkit-touch-callout: default; }
+.chat-viewer.is-zoomed img { cursor: grab; }
+.chat-viewer-save {
+  position: absolute;
+  top: calc(12px + var(--safe-t));
+  left: 14px;
+  z-index: 2;
+  height: 40px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.chat-viewer-close { z-index: 2; }
+.wallpaper-sheet [hidden] { display: none !important; }

@@ -21,6 +21,65 @@ export const WALLPAPER_SCALE_MAX = 3;
 const CACHE_NAME = "task-game-box-wallpaper-v1";
 const META_KEY = "task-game-box-wallpaper-meta-v1";
 const MAX_RAW = 40 * 1024 * 1024;
+const COLOR_KEY = "task-game-box-chat-color-v1";
+
+/**
+ * v48: preset swatches for the solid-colour chat background, in display order.
+ * Kept as data so the row can be changed later (add, remove or reorder entries).
+ */
+export const CHAT_COLOR_PRESETS = Object.freeze([
+  Object.freeze({ name: "天空藍", color: "#87CEEB" }),
+  Object.freeze({ name: "淡紫色", color: "#C8B6E2" }),
+  Object.freeze({ name: "深藍", color: "#1E3A8A" }),
+  Object.freeze({ name: "黑色", color: "#000000" }),
+  Object.freeze({ name: "白色", color: "#FFFFFF" }),
+]);
+
+/** "#rgb" / "#rrggbb" -> "#RRGGBB", otherwise "". */
+export function normalizeColor(value) {
+  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(value ?? "").trim());
+  if (!m) return "";
+  let hex = m[1].toUpperCase();
+  if (hex.length === 3) hex = hex.split("").map((c) => c + c).join("");
+  return `#${hex}`;
+}
+
+function readLocalColor(identity) {
+  try {
+    return normalizeColor(localStorageOf()?.getItem(`${COLOR_KEY}:${identity}`));
+  } catch {
+    return "";
+  }
+}
+
+function writeLocalColor(identity, color) {
+  try {
+    const store = localStorageOf();
+    if (!store) return;
+    if (color) store.setItem(`${COLOR_KEY}:${identity}`, color);
+    else store.removeItem(`${COLOR_KEY}:${identity}`);
+  } catch {
+    // private mode
+  }
+}
+
+/** Relative luminance test: light colours get dark preview labels. */
+export function isLightColor(value) {
+  const hex = normalizeColor(value);
+  if (!hex) return false;
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.4;
+}
+
+export async function putChatColor({ token, color, fetchImpl = fetch, workerUrl = WORKER_URL } = {}) {
+  const result = await cloudRequest("/wallpaper-chat/color", { method: "PUT", token, body: { color }, fetchImpl, workerUrl });
+  if (!result.ok) {
+    const err = new Error(explainCloudError(result.status, result.data));
+    err.status = result.status;
+    throw err;
+  }
+  return result.data.color;
+}
 
 export function clampOverlay(value, fallback = WALLPAPER_DEFAULTS.overlay) {
   const n = Math.round(Number(value));
@@ -359,7 +418,7 @@ export function createWallpaper({ getToken, getIdentity, currentRoute, modalRoot
   let adjustSession = null;
 
   function emptySlot() {
-    return { has: false, url: "", ...WALLPAPER_DEFAULTS, w: 0, h: 0 };
+    return { has: false, url: "", color: "", ...WALLPAPER_DEFAULTS, w: 0, h: 0 };
   }
 
   function revoke(kind) {
@@ -377,12 +436,13 @@ export function createWallpaper({ getToken, getIdentity, currentRoute, modalRoot
   function visibleKind() {
     if (!loggedIn()) return "";
     const route = currentRoute?.() || "";
-    if (isChatWallpaperRoute(route) && slots.chat.has) return "chat";
+    if (isChatWallpaperRoute(route) && (slots.chat.has || slots.chat.color)) return "chat";
     if (slots.app.has) return "app";
     return "";
   }
 
   function hide() {
+    clearColorPaint();
     const root = document.getElementById("wallpaper");
     if (root) root.hidden = true;
     document.body.classList.remove("has-wallpaper");
@@ -408,6 +468,36 @@ export function createWallpaper({ getToken, getIdentity, currentRoute, modalRoot
     return layout;
   }
 
+  /** v48: a solid colour fills the chat background; the photo layers and the dimming are off. */
+  function paintColor(color) {
+    const root = ensureLayer();
+    const fill = root.querySelector("#wallpaper-fill");
+    const image = root.querySelector("#wallpaper-image");
+    const dim = root.querySelector("#wallpaper-dim");
+    paintGen++;
+    document.body.classList.add("has-wallpaper", "has-chat-color");
+    root.hidden = false;
+    fill.style.backgroundImage = "none";
+    fill.style.backgroundColor = color;
+    fill.style.filter = "none";
+    image.style.backgroundImage = "none";
+    dim.style.opacity = "0";
+    document.body.dataset.wallpaperKind = "chat";
+    document.body.dataset.chatColor = color;
+    document.body.dataset.chatColorLight = isLightColor(color) ? "1" : "0";
+  }
+
+  function clearColorPaint() {
+    document.body.classList.remove("has-chat-color");
+    delete document.body.dataset.chatColor;
+    delete document.body.dataset.chatColorLight;
+    const fill = document.getElementById("wallpaper-fill");
+    if (fill && fill.style.backgroundColor) {
+      fill.style.backgroundColor = "";
+      fill.style.filter = "";
+    }
+  }
+
   async function paintWallpaper(slot) {
     const root = ensureLayer();
     const fill = root.querySelector("#wallpaper-fill");
@@ -425,6 +515,7 @@ export function createWallpaper({ getToken, getIdentity, currentRoute, modalRoot
       slot.h = size.h;
     }
     if (gen !== paintGen) return;
+    clearColorPaint();
     document.body.classList.add("has-wallpaper");
     root.hidden = false;
     const layout = applyLayoutTo(slot, image, fill, root);
@@ -438,7 +529,8 @@ export function createWallpaper({ getToken, getIdentity, currentRoute, modalRoot
   function applyVisible() {
     const kind = visibleKind();
     const slot = kind ? slots[kind] : null;
-    if (slot?.has) void paintWallpaper(slot);
+    if (kind === "chat" && slot?.color) paintColor(slot.color);
+    else if (slot?.has) void paintWallpaper(slot);
     else hide();
     document.body.dataset.wallpaperKind = slot?.has ? kind : "";
   }
@@ -455,7 +547,26 @@ export function createWallpaper({ getToken, getIdentity, currentRoute, modalRoot
     globalThis.visualViewport?.addEventListener("resize", relayout);
   }
 
+  function setChatColor(identity, color) {
+    color = normalizeColor(color);
+    writeLocalColor(identity, color);
+    if (getIdentity() !== identity) return;
+    if (color) {
+      revoke("chat");
+      slots.chat = { ...emptySlot(), color };
+    } else if (slots.chat.color) {
+      slots.chat = emptySlot();
+    }
+  }
+
   async function applyCache(identity, kind) {
+    if (kind === "chat") {
+      const color = readLocalColor(identity);
+      if (color && getIdentity() === identity) {
+        slots.chat = { ...emptySlot(), color };
+        return null;
+      }
+    }
     const cached = await readCachedWallpaper(identity, kind);
     if (cached?.has && cached.blob && getIdentity() === identity) rememberBlob(kind, cached.blob, cached);
     return cached;
@@ -464,6 +575,12 @@ export function createWallpaper({ getToken, getIdentity, currentRoute, modalRoot
   async function refreshFromNetwork(identity, kind, cached) {
     const remote = await fetchWallpaperMeta({ token: getToken(), kind });
     if (getIdentity() !== identity) return;
+    if (kind === "chat" && normalizeColor(remote.color) && !remote.has) {
+      await clearCachedWallpaper(identity, kind);
+      setChatColor(identity, remote.color);
+      return;
+    }
+    if (kind === "chat" && slots.chat.color) setChatColor(identity, "");
     if (!remote.has) {
       await clearCachedWallpaper(identity, kind);
       revoke(kind);
@@ -575,10 +692,21 @@ export function createWallpaper({ getToken, getIdentity, currentRoute, modalRoot
     return wallpaper;
   }
 
+  async function chooseChatColor(color) {
+    const identity = getIdentity();
+    color = normalizeColor(color);
+    if (!color) throw new Error("顏色格式不對。");
+    await putChatColor({ token: getToken(), color });
+    await clearCachedWallpaper(identity, "chat");
+    setChatColor(identity, color);
+    applyVisible();
+  }
+
   async function reset(kind) {
     const identity = getIdentity();
     await deleteWallpaper({ token: getToken(), kind });
     await clearCachedWallpaper(identity, kind);
+    if (kind === "chat") setChatColor(identity, "");
     if (getIdentity() === identity) {
       revoke(kind);
       slots[kind] = emptySlot();
@@ -804,6 +932,7 @@ export function createWallpaper({ getToken, getIdentity, currentRoute, modalRoot
             h: pending.h,
           });
           await writeCachedWallpaper(identity, kind, { blob: pending.blob, ...cropFrom(wallpaper), updatedAt: wallpaper.updatedAt });
+          if (kind === "chat") writeLocalColor(identity, ""); // the Worker drops the colour when a chat photo is uploaded
           if (getIdentity() === identity) {
             rememberBlob(kind, pending.blob, wallpaper);
             applyVisible();
@@ -860,10 +989,129 @@ export function createWallpaper({ getToken, getIdentity, currentRoute, modalRoot
     })();
   }
 
-  function openSheet(kind = "app") {
+  function modeTabsHtml(colorOn) {
+    return `
+        <div class="wallpaper-tabs wallpaper-modes" role="tablist" aria-label="聊天背景樣式" data-wallpaper-modes>
+          <button type="button" class="wallpaper-tab${colorOn ? "" : " is-on"}" data-wallpaper-mode="photo" role="tab" aria-selected="${!colorOn}">照片</button>
+          <button type="button" class="wallpaper-tab${colorOn ? " is-on" : ""}" data-wallpaper-mode="color" role="tab" aria-selected="${colorOn}">純色</button>
+        </div>`;
+  }
+
+  function bindModeTabs(kind) {
+    modalRoot.querySelectorAll("[data-wallpaper-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        closeModal();
+        openSheet(kind, btn.dataset.wallpaperMode === "color" ? "color" : "photo");
+      });
+    });
+  }
+
+  /** v48: 純色 chat background — five presets from CHAT_COLOR_PRESETS, then a custom colour picker. */
+  function openColorSheet() {
+    const identity = getIdentity();
+    const kind = "chat";
+    const current = slots.chat.color;
+    const who = identity === "D" ? "D" : identity.toUpperCase();
+    const preset = CHAT_COLOR_PRESETS.find((p) => p.color === current);
+    const label = current ? `目前：${preset ? `${preset.name} ` : "自訂 "}${current}` : slots.chat.has ? "目前是照片背景" : "還沒有選純色";
+    const swatches = CHAT_COLOR_PRESETS.map(
+      (p) => `<button type="button" class="wallpaper-swatch${p.color === current ? " is-on" : ""}" data-wallpaper-color="${p.color}" style="--swatch:${p.color}" aria-label="${escapeHtml(p.name)} ${p.color}" aria-pressed="${p.color === current}" title="${escapeHtml(p.name)}"></button>`
+    ).join("");
+    const custom = current && !preset ? current : "#87CEEB";
+    modalRoot.innerHTML = `
+      <div class="backdrop" data-close></div>
+      <div class="sheet wallpaper-sheet" role="dialog" aria-modal="true" aria-labelledby="wallpaper-title">
+        <div class="sheet-handle"></div>
+        <h2 id="wallpaper-title">背景圖</h2>
+        <div class="wallpaper-tabs" role="tablist" aria-label="背景種類">
+          <button type="button" class="wallpaper-tab" data-wallpaper-kind="app" role="tab" aria-selected="false">App 背景</button>
+          <button type="button" class="wallpaper-tab is-on" data-wallpaper-kind="chat" role="tab" aria-selected="true">聊天背景</button>
+        </div>
+        ${modeTabsHtml(true)}
+        <p class="faint">這是「${escapeHtml(who)}」的聊天背景。只套用在聊天室，照片和純色只能選一種。顏色存在雲端，換手機也還在。</p>
+        <div class="wallpaper-preview is-on wallpaper-color-preview" data-wallpaper-preview ${current ? `style="background:${current}"` : ""}>
+          <span class="wallpaper-preview-label${current && isLightColor(current) ? " is-dark" : ""}" data-color-label>${escapeHtml(label)}</span>
+        </div>
+        <div class="wallpaper-swatches" data-wallpaper-swatches role="group" aria-label="預設顏色">
+          ${swatches}
+          <label class="wallpaper-swatch wallpaper-swatch-custom${current && !preset ? " is-on" : ""}" title="自訂顏色">
+            <input type="color" value="${custom}" data-wallpaper-custom aria-label="自訂顏色" />
+            <span aria-hidden="true">＋</span>
+          </label>
+        </div>
+        <p class="wallpaper-swatch-names faint">${CHAT_COLOR_PRESETS.map((p) => escapeHtml(p.name)).join("・")}・自訂</p>
+        <div class="stack">
+          <button type="button" class="btn btn-ghost btn-block" data-wallpaper-reset ${current || slots.chat.has ? "" : "hidden"}>恢復預設</button>
+          <button type="button" class="btn btn-ghost btn-block" data-close>關閉</button>
+        </div>
+      </div>`;
+
+    modalRoot.querySelectorAll("[data-close]").forEach((el) => el.addEventListener("click", closeModal));
+    bindModeTabs(kind);
+    modalRoot.querySelector("[data-wallpaper-kind=app]").addEventListener("click", () => {
+      closeModal();
+      openSheet("app");
+    });
+
+    let saving = false;
+    const pick = async (value) => {
+      const color = normalizeColor(value);
+      if (!color || saving) return;
+      if (color === slots.chat.color) return;
+      saving = true;
+      try {
+        await chooseChatColor(color);
+        haptic(8);
+        toast("聊天背景已換成純色", 1600);
+        closeModal();
+        openColorSheet();
+      } catch (err) {
+        toast(err?.message || "顏色沒有存到雲端，請再試一次。", 2800);
+      } finally {
+        saving = false;
+      }
+    };
+    modalRoot.querySelectorAll("[data-wallpaper-color]").forEach((btn) => btn.addEventListener("click", () => void pick(btn.dataset.wallpaperColor)));
+    const customInput = modalRoot.querySelector("[data-wallpaper-custom]");
+    customInput.addEventListener("change", () => void pick(customInput.value));
+
+    modalRoot.querySelector("[data-wallpaper-reset]")?.addEventListener("click", () => {
+      closeModal();
+      modalRoot.innerHTML = `
+        <div class="backdrop" data-close></div>
+        <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
+          <h2 id="dlg-title">恢復聊天室的預設背景？</h2>
+          <p>會拿掉聊天室的純色或背景圖，聊天室會改用你的 App 背景。App 背景不會被拿掉。</p>
+          <div class="stack">
+            <button type="button" class="btn btn-primary btn-block" data-wallpaper-reset-ok>恢復預設</button>
+            <button type="button" class="btn btn-ghost btn-block" data-wallpaper-reset-back>返回</button>
+          </div>
+        </div>`;
+      modalRoot.querySelector("[data-close]")?.addEventListener("click", closeModal);
+      modalRoot.querySelector("[data-wallpaper-reset-back]").addEventListener("click", () => {
+        closeModal();
+        openColorSheet();
+      });
+      modalRoot.querySelector("[data-wallpaper-reset-ok]").addEventListener("click", async () => {
+        try {
+          await reset(kind);
+          haptic(8);
+          toast("已恢復聊天室為 App 背景", 1800);
+          closeModal();
+        } catch (err) {
+          toast(err?.message || "還沒恢復，請再試一次。", 2800);
+        }
+      });
+    });
+  }
+
+  function openSheet(kind = "app", mode = "") {
     const identity = getIdentity();
     if (!identity) return;
     kind = wallpaperKind(kind);
+    // v48: the chat background is either a photo or a solid colour
+    const colorMode = kind === "chat" && (mode === "color" || (!mode && Boolean(slots.chat.color)));
+    if (colorMode) return openColorSheet();
     const slot = slots[kind];
     const state = { overlay: slot.has ? slot.overlay : WALLPAPER_DEFAULTS.overlay, blur: slot.has ? slot.blur : WALLPAPER_DEFAULTS.blur, dirty: false };
     const previewUrl = slot.has && slot.url ? slot.url : "";
@@ -885,6 +1133,7 @@ export function createWallpaper({ getToken, getIdentity, currentRoute, modalRoot
           <button type="button" class="wallpaper-tab${kind === "app" ? " is-on" : ""}" data-wallpaper-kind="app" role="tab" aria-selected="${kind === "app"}">App 背景</button>
           <button type="button" class="wallpaper-tab${kind === "chat" ? " is-on" : ""}" data-wallpaper-kind="chat" role="tab" aria-selected="${kind === "chat"}">聊天背景</button>
         </div>
+        ${kind === "chat" ? modeTabsHtml(false) : ""}
         <p class="faint">這是「${escapeHtml(who)}」的${kind === "chat" ? "聊天背景" : "App 背景"}。${escapeHtml(blurb)}</p>
         <div class="wallpaper-preview${previewUrl ? " is-on" : ""}" data-wallpaper-preview>
           <div class="wallpaper-preview-fill" data-wallpaper-preview-fill></div>
@@ -957,6 +1206,7 @@ export function createWallpaper({ getToken, getIdentity, currentRoute, modalRoot
       if (!closed) return;
       closeModal();
     }));
+    bindModeTabs(kind);
     modalRoot.querySelectorAll("[data-wallpaper-kind]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const next = wallpaperKind(btn.dataset.wallpaperKind);

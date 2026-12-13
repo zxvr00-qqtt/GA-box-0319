@@ -196,4 +196,39 @@ assert(r.status === 200 && !r2.objects.has("wallpaper-chat/greace") && r2.object
 r = await call("GET", "/wallpaper-chat/meta", { as: "greace" });
 assert(r.status === 200 && r.data.has === false, "chat meta is empty after reset");
 
+/* ---- v48: solid-colour chat background ---- */
+{
+  const { normalizeColor, chatColorKey } = await import("../worker/wallpaper.js");
+  assert(normalizeColor("#87ceeb") === "#87CEEB" && normalizeColor("#fff") === "#FFFFFF", "colours are normalised");
+  assert(normalizeColor("red") === null && normalizeColor("#12345") === null && normalizeColor("") === null, "bad colours are rejected");
+  assert(chatColorKey("marisa") === "wallpaper-chat-color/marisa", "colour key is per identity");
+  const dBefore = JSON.stringify([...(r2.objects.get("wallpaper/D")?.customMetadata ? Object.entries(r2.objects.get("wallpaper/D").customMetadata) : [])]);
+  r = await call("GET", "/wallpaper-chat/meta", { as: "marisa" });
+  assert(r.status === 200 && r.data.color === null, "no colour at first");
+  r = await call("PUT", "/wallpaper-chat?w=10&h=10", { as: "marisa", raw: chatJpeg, headers: { "Content-Type": "image/jpeg" } });
+  assert(r.status === 201 && r2.objects.has("wallpaper-chat/marisa"), "MARISA has a chat photo");
+  r = await call("PUT", "/wallpaper-chat/color", { as: "marisa", body: { color: "#1e3a8a" } });
+  assert(r.status === 200 && r.data.color.color === "#1E3A8A", "she picks 深藍");
+  assert(r2.objects.has("wallpaper-chat-color/marisa") && !r2.objects.has("wallpaper-chat/marisa"), "the colour replaces the chat photo");
+  r = await call("GET", "/wallpaper-chat/meta", { as: "marisa" });
+  assert(r.status === 200 && r.data.has === false && r.data.color === "#1E3A8A", "chat meta reports the colour (old clients see no photo)");
+  r = await call("GET", "/wallpaper-chat/meta", { as: "greace" });
+  assert(r.status === 200 && r.data.color === null, "another person does not get her colour");
+  r = await call("PUT", "/wallpaper-chat/color", { as: "marisa", body: { color: "blue" } });
+  assert(r.status === 400, "a bad colour is refused");
+  r = await call("PUT", "/wallpaper-chat/color", { body: { color: "#000000" } });
+  assert(r.status === 401, "colour needs a login");
+  r = await call("PUT", "/wallpaper-chat?w=10&h=10", { as: "marisa", raw: chatJpeg, headers: { "Content-Type": "image/jpeg" } });
+  assert(r.status === 201 && !r2.objects.has("wallpaper-chat-color/marisa"), "uploading a chat photo removes the colour");
+  r = await call("GET", "/wallpaper-chat/meta", { as: "marisa" });
+  assert(r.data.has === true && r.data.color === null, "meta is back to the photo");
+  await call("PUT", "/wallpaper-chat/color", { as: "marisa", body: { color: "#ffffff" } });
+  r = await call("DELETE", "/wallpaper-chat", { as: "marisa" });
+  assert(r.status === 200 && !r2.objects.has("wallpaper-chat-color/marisa") && !r2.objects.has("wallpaper-chat/marisa"), "reset removes the colour too");
+  r = await call("GET", "/wallpaper-chat/meta", { as: "marisa" });
+  assert(r.data.has === false && r.data.color === null, "after reset the chat falls back");
+  const dAfter = JSON.stringify([...(r2.objects.get("wallpaper/D")?.customMetadata ? Object.entries(r2.objects.get("wallpaper/D").customMetadata) : [])]);
+  assert(dBefore === dAfter && r2.objects.has("wallpaper/D"), "D's App wallpaper is untouched");
+}
+
 console.log("wallpaper worker tests ok");

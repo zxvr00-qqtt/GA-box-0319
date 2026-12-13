@@ -8,6 +8,11 @@
  * R2 keys: wallpaper/{identity} and wallpaper-chat/{identity}. Only that person can
  * read or write them. Overlay, blur, and the relative crop (scale, fx, fy) live in
  * the object's custom metadata, so no D1 table is needed.
+ *
+ * v48: the chat background can be a solid colour instead of a photo. It lives in its own R2 object
+ * wallpaper-chat-color/{identity} (JSON body { color, overlay }), so photo objects are never rewritten.
+ * Choosing a colour deletes the chat photo, uploading a chat photo deletes the colour, and DELETE of
+ * /wallpaper-chat removes both. GET /wallpaper-chat/meta adds `color` (null when none).
  */
 export const WALLPAPER_LIMIT = 4 * 1024 * 1024;
 export const WALLPAPER_DEFAULTS = Object.freeze({ overlay: 40, blur: 0, scale: 1, fx: 0.5, fy: 0.5 });
@@ -16,6 +21,35 @@ export const WALLPAPER_KINDS = Object.freeze({ app: "app", chat: "chat" });
 export const WALLPAPER_PREFIX = Object.freeze({ app: "wallpaper/", chat: "wallpaper-chat/" });
 export const WALLPAPER_SCALE_MIN = 0.1;
 export const WALLPAPER_SCALE_MAX = 3;
+export const CHAT_COLOR_PREFIX = "wallpaper-chat-color/";
+export const CHAT_COLOR_DEFAULT_OVERLAY = 0;
+
+/** "#rgb" or "#rrggbb" (any case) -> "#RRGGBB", otherwise null. */
+export function normalizeColor(value) {
+  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(value ?? "").trim());
+  if (!m) return null;
+  let hex = m[1].toUpperCase();
+  if (hex.length === 3) hex = hex.split("").map((c) => c + c).join("");
+  return `#${hex}`;
+}
+
+export function chatColorKey(identity) {
+  return `${CHAT_COLOR_PREFIX}${identity}`;
+}
+
+async function readChatColor(env, identity) {
+  const object = await env.MEDIA.get(chatColorKey(identity));
+  if (!object) return null;
+  let data = null;
+  try {
+    data = JSON.parse(await new Response(object.body).text());
+  } catch {
+    data = null;
+  }
+  const color = normalizeColor(data?.color);
+  if (!color) return null;
+  return { color, overlay: clampOverlay(data?.overlay, CHAT_COLOR_DEFAULT_OVERLAY), updatedAt: Number(data?.updatedAt) || 0 };
+}
 
 const JPEG = "image/jpeg";
 
@@ -113,7 +147,8 @@ function payloadOf(object, has) {
 }
 
 export async function handleWallpaperRoutes(request, env, ctx, url, h) {
-  const parsedPath = wallpaperPath(url.pathname);
+  const colorRoute = url.pathname === "/wallpaper-chat/color";
+  const parsedPath = colorRoute ? { kind: "chat", meta: false } : wallpaperPath(url.pathname);
   if (!parsedPath) return null;
   const { kind, meta } = parsedPath;
 
@@ -128,8 +163,39 @@ export async function handleWallpaperRoutes(request, env, ctx, url, h) {
 
   if (meta && method === "GET") {
     const object = await env.MEDIA.head(key);
-    return h.json(request, payloadOf(object, Boolean(object)));
+    const payload = payloadOf(object, Boolean(object));
+    if (kind === "chat") {
+      const solid = await readChatColor(env, identity);
+      payload.color = solid && !object ? solid.color : null;
+      if (solid && !object) {
+        payload.colorOverlay = solid.overlay;
+        payload.colorUpdatedAt = solid.updatedAt;
+      }
+    }
+    return h.json(request, payload);
   }
+
+  if (colorRoute && method === "PUT") {
+    const parsed = await h.readJsonBody(request);
+    if (parsed.error) return h.json(request, { error: parsed.error }, parsed.status);
+    const color = normalizeColor(parsed.body?.color);
+    if (!color) return h.json(request, { error: "顏色格式不對。" }, 400);
+    const prev = await readChatColor(env, identity);
+    const overlay = parsed.body?.overlay != null ? clampOverlay(parsed.body.overlay) : prev ? prev.overlay : CHAT_COLOR_DEFAULT_OVERLAY;
+    const updatedAt = Date.now();
+    try {
+      await env.MEDIA.put(chatColorKey(identity), JSON.stringify({ color, overlay, updatedAt }), {
+        httpMetadata: { contentType: "application/json" },
+      });
+      // a chat uses either a photo or a colour
+      await env.MEDIA.delete(key);
+    } catch {
+      return h.json(request, { error: "儲存失敗，請再試一次。" }, 502);
+    }
+    return h.json(request, { ok: true, color: { color, overlay, updatedAt } });
+  }
+
+  if (colorRoute) return h.json(request, { error: "找不到。" }, 404);
 
   if (!meta && method === "GET") {
     const object = await env.MEDIA.get(key);
@@ -177,6 +243,7 @@ export async function handleWallpaperRoutes(request, env, ctx, url, h) {
         httpMetadata: { contentType: JPEG },
         customMetadata: metaToStored(settings),
       });
+      if (kind === "chat") await env.MEDIA.delete(chatColorKey(identity)).catch(() => {});
     } catch {
       return h.json(request, { error: "上傳失敗，請再試一次。" }, 502);
     }
@@ -216,6 +283,7 @@ export async function handleWallpaperRoutes(request, env, ctx, url, h) {
 
   if (!meta && method === "DELETE") {
     await env.MEDIA.delete(key).catch(() => {});
+    if (kind === "chat") await env.MEDIA.delete(chatColorKey(identity)).catch(() => {});
     return h.json(request, { ok: true, wallpaper: { has: false, ...WALLPAPER_DEFAULTS, w: 0, h: 0, size: 0, updatedAt: 0 } });
   }
 

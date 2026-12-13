@@ -1,4 +1,4 @@
-const CACHE = "task-game-box-v47";
+const CACHE = "task-game-box-v48";
 const ASSETS = [
   "./",
   "./index.html",
@@ -34,6 +34,7 @@ const ASSETS = [
   "./js/chat-time-swipe.js",
   "./js/chat-links.js",
   "./js/chat-media-ui.js",
+  "./js/chat-viewer-zoom.js",
   "./js/media.js",
   "./js/location-consent.js",
   "./js/wallpaper.js",

@@ -28,6 +28,7 @@ import {
   VOICE_MIN_MS,
 } from "./media.js";
 import { prepareVideo } from "./video-compress.js";
+import { VIEWER_ZOOM, clampScale, clampPan, zoomAround, fitSize } from "./chat-viewer-zoom.js";
 
 const ICON = (body, size = 24) =>
   `<svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
@@ -275,17 +276,194 @@ export function createChatMedia({ modalRoot, closeModal, toast, getToken, getIde
   }
 
   /* ------------------------------------------------------------------ viewer */
+  // v48: pinch / double-tap zoom, drag to pan while zoomed, and a 儲存 button (iOS share sheet -> 儲存影像).
   function closeViewer() {
+    viewer?.cleanup?.();
     viewer?.remove();
     viewer = null;
   }
+
+  async function saveViewerImage(url, btn) {
+    btn.disabled = true;
+    try {
+      const blob = await (await fetch(url)).blob();
+      const type = blob.type || "image/jpeg";
+      const ext = type === "image/png" ? "png" : type === "image/webp" ? "webp" : type === "image/gif" ? "gif" : "jpg";
+      const file = new File([blob], `photo-${Date.now()}.${ext}`, { type });
+      if (navigator.canShare?.({ files: [file] }) && navigator.share) {
+        try {
+          await navigator.share({ files: [file] });
+          return;
+        } catch (err) {
+          if (err?.name === "AbortError") return; // the user closed the share sheet
+        }
+      }
+      window.open(url, "_blank", "noopener");
+      toast("已在新分頁打開照片，長按照片就能儲存。", 3200);
+    } catch {
+      toast("照片還沒準備好，請再試一次。", 2400);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
   function openViewer(url) {
     closeViewer();
     viewer = document.createElement("div");
     viewer.className = "chat-viewer";
-    viewer.innerHTML = `<button type="button" class="chat-viewer-close" aria-label="關閉">✕</button><img alt="照片" src="${escapeHtml(url)}" />`;
-    viewer.addEventListener("click", closeViewer);
+    viewer.innerHTML = `<button type="button" class="chat-viewer-save" data-viewer-save>儲存</button><button type="button" class="chat-viewer-close" aria-label="關閉">✕</button><img alt="照片" draggable="false" src="${escapeHtml(url)}" />`;
+    const root = viewer;
+    const img = root.querySelector("img");
+    const saveBtn = root.querySelector("[data-viewer-save]");
+    root.querySelector(".chat-viewer-close").addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeViewer();
+    });
+    saveBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      void saveViewerImage(url, saveBtn);
+    });
+
+    let scale = 1;
+    let tx = 0;
+    let ty = 0;
+    const pointers = new Map();
+    let gesture = null; // { kind: "pan" | "pinch", moved, start..., }
+    let lastTap = { t: 0, x: 0, y: 0 };
+    let suppressTap = false;
+
+    const view = () => ({ w: root.clientWidth || window.innerWidth, h: root.clientHeight || window.innerHeight });
+    const base = () => {
+      const v = view();
+      return fitSize(img.naturalWidth, img.naturalHeight, v.w, v.h);
+    };
+    const centreOf = (clientX, clientY) => {
+      const r = root.getBoundingClientRect();
+      return { x: clientX - r.left - r.width / 2, y: clientY - r.top - r.height / 2 };
+    };
+    const apply = (animate = false) => {
+      const v = view();
+      const b = base();
+      ({ tx, ty } = clampPan({ scale, tx, ty, baseW: b.w, baseH: b.h, viewW: v.w, viewH: v.h }));
+      img.style.transition = animate ? "transform 0.2s ease" : "none";
+      img.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+      root.classList.toggle("is-zoomed", scale > 1.01);
+    };
+    const zoomTo = (next, px, py, animate = true) => {
+      const z = zoomAround({ scale, tx, ty, nextScale: next, px, py });
+      scale = z.scale;
+      tx = z.tx;
+      ty = z.ty;
+      apply(animate);
+    };
+
+    const midpoint = () => {
+      const pts = [...pointers.values()];
+      const a = pts[0];
+      const b = pts[1] || a;
+      return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) };
+    };
+
+    const onDown = (e) => {
+      if (e.target.closest("button")) return;
+      root.setPointerCapture?.(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 1) {
+        gesture = { kind: "pan", moved: false, sx: e.clientX, sy: e.clientY, tx, ty, target: e.target };
+      } else if (pointers.size === 2) {
+        const m = midpoint();
+        gesture = { kind: "pinch", moved: true, d: m.d || 1, scale, tx, ty, mid: centreOf(m.x, m.y) };
+        suppressTap = true;
+      }
+    };
+    const onMove = (e) => {
+      if (!pointers.has(e.pointerId) || !gesture) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (gesture.kind === "pinch" && pointers.size >= 2) {
+        const m = midpoint();
+        const next = clampScale(gesture.scale * (m.d / gesture.d));
+        const c = centreOf(m.x, m.y);
+        const k = next / gesture.scale;
+        scale = next;
+        // keep the image point that was under the starting midpoint under the current midpoint
+        tx = c.x - (gesture.mid.x - gesture.tx) * k;
+        ty = c.y - (gesture.mid.y - gesture.ty) * k;
+        apply();
+      } else if (gesture.kind === "pan" && pointers.size === 1) {
+        const dx = e.clientX - gesture.sx;
+        const dy = e.clientY - gesture.sy;
+        if (Math.hypot(dx, dy) > 8) gesture.moved = true;
+        if (scale > 1.01) {
+          tx = gesture.tx + dx;
+          ty = gesture.ty + dy;
+          apply();
+        }
+      }
+    };
+    const onUp = (e) => {
+      if (!pointers.has(e.pointerId)) return;
+      pointers.delete(e.pointerId);
+      const g = gesture;
+      if (pointers.size === 1 && g?.kind === "pinch") {
+        const [p] = [...pointers.values()];
+        gesture = { kind: "pan", moved: true, sx: p.x, sy: p.y, tx, ty, target: null };
+        return;
+      }
+      if (pointers.size > 0) return;
+      gesture = null;
+      if (!g) return;
+      if (g.kind === "pinch" || g.moved) {
+        suppressTap = true;
+        if (scale < 1.02) {
+          scale = 1;
+          tx = 0;
+          ty = 0;
+        }
+        apply(true);
+        window.setTimeout(() => (suppressTap = false), 350);
+        return;
+      }
+      // a tap
+      const now = Date.now();
+      const dbl = now - lastTap.t < 320 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30;
+      if (dbl) {
+        lastTap = { t: 0, x: 0, y: 0 };
+        suppressTap = true;
+        const c = centreOf(e.clientX, e.clientY);
+        if (scale > 1.01) {
+          scale = 1;
+          tx = 0;
+          ty = 0;
+          apply(true);
+        } else {
+          zoomTo(VIEWER_ZOOM.doubleTap, c.x, c.y, true);
+        }
+        window.setTimeout(() => (suppressTap = false), 350);
+        return;
+      }
+      lastTap = { t: now, x: e.clientX, y: e.clientY };
+      // single tap on the backdrop (not the picture) closes, unless zoomed
+      if (e.target === root && scale <= 1.01) {
+        window.setTimeout(() => {
+          if (viewer === root && Date.now() - lastTap.t >= 300 && scale <= 1.01) closeViewer();
+        }, 310);
+      }
+    };
+    const onCancel = (e) => {
+      pointers.delete(e.pointerId);
+      if (!pointers.size) gesture = null;
+    };
+    const blockGesture = (e) => e.preventDefault();
+    root.addEventListener("pointerdown", onDown);
+    root.addEventListener("pointermove", onMove);
+    root.addEventListener("pointerup", onUp);
+    root.addEventListener("pointercancel", onCancel);
+    root.addEventListener("gesturestart", blockGesture);
+    root.addEventListener("dblclick", (e) => e.preventDefault());
+    img.addEventListener("load", () => apply());
+    viewer.cleanup = () => {};
     document.body.appendChild(viewer);
+    apply();
   }
   window.addEventListener("hashchange", closeViewer);
 

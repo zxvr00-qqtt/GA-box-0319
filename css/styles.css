@@ -4462,3 +4462,32 @@ body.has-chat-color[data-chat-color-light="1"] .chat-day span {
 }
 .chat-viewer-close { z-index: 2; }
 .wallpaper-sheet [hidden] { display: none !important; }
+
+/* v49 骰子妞妞 */
+.dice-mode-seg { grid-template-columns: repeat(3, 1fr); }
+.dice-mode-seg button { padding-left: 4px; padding-right: 4px; font-size: 0.92rem; }
+.nn-split { display: flex; align-items: flex-start; justify-content: center; gap: 14px; margin-top: 6px; }
+.nn-group { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 8px 6px; border-radius: 14px; }
+.nn-group.is-ten { background: rgba(251, 191, 36, 0.1); box-shadow: inset 0 0 0 1px rgba(251, 191, 36, 0.45); }
+.nn-group.is-rest { background: rgba(167, 139, 250, 0.12); box-shadow: inset 0 0 0 1px rgba(167, 139, 250, 0.5); }
+.nn-dice { display: flex; gap: 6px; justify-content: center; }
+.nn-plain { margin-top: 8px; }
+.nn-dice .ldie { width: 38px; height: 38px; padding: 5px; }
+.nn-dice .ldie.is-ten { outline: 2px solid #fbbf24; }
+.nn-dice .ldie.is-rest { outline: 2px solid #a78bfa; }
+.nn-dice .ldie.is-leopard { outline: 2px solid #f472b6; }
+.nn-cap { font-size: 0.74rem; color: #d8cbe8; font-weight: 700; white-space: nowrap; }
+.nn-label { display: flex; align-items: baseline; justify-content: center; gap: 8px; margin: 10px 0 2px; }
+.nn-label b { font-size: 1.25rem; color: #fde68a; }
+.nn-label .faint { font-size: 0.78rem; }
+.nn-wait { text-align: center; margin: 12px 0 4px; font-weight: 700; color: #c4b5fd; }
+.nn-center { text-align: center; margin: 6px 0 0; }
+.nn-shaking { padding: 6px 0; }
+.nn-rules { margin: 12px 0; padding: 10px 14px; border-radius: 14px; background: rgba(255, 255, 255, 0.05); font-size: 0.86rem; }
+.nn-rules summary { cursor: pointer; font-weight: 700; color: #e9d5ff; }
+.nn-rules ol { margin: 8px 0 2px; padding-left: 20px; line-height: 1.6; color: #d8cbe8; }
+@keyframes nn-pop { 0% { transform: translateY(-10px) rotate(-12deg) scale(0.8); opacity: 0; } 60% { transform: translateY(2px) rotate(3deg) scale(1.05); opacity: 1; } 100% { transform: none; opacity: 1; } }
+.nn-dice .ldie.nn-pop { animation: nn-pop 0.38s ease-out both; }
+.nn-dice .ldie.nn-pop:nth-child(2) { animation-delay: 0.06s; }
+.nn-dice .ldie.nn-pop:nth-child(3) { animation-delay: 0.12s; }
+@media (prefers-reduced-motion: reduce) { .nn-dice .ldie.nn-pop { animation: none; } }

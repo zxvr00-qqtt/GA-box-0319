@@ -1,4 +1,4 @@
-const CACHE = "task-game-box-v48";
+const CACHE = "task-game-box-v49";
 const ASSETS = [
   "./",
   "./index.html",
@@ -43,6 +43,7 @@ const ASSETS = [
   "./js/duel.js",
   "./js/duel-api.js",
   "./js/duel-ui.js",
+  "./js/niuniu.js",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
   "./icons/icon-512-maskable.png",

@@ -1,5 +1,5 @@
 /**
- * 連線對戰: 骰鐘吹牛 and 比大小 on two phones (D vs GREACE, D vs MARISA).
+ * 連線對戰: 骰鐘吹牛, 比大小 and 骰子妞妞 on two phones (D vs GREACE, D vs MARISA).
  * The Worker's GameRoom rolls the dice and decides; this page only shows the view the
  * server sends and posts the player's moves. Live updates come over a WebSocket.
  */
@@ -7,10 +7,12 @@ import { escapeHtml, haptic } from "./games.js";
 import { liarDieHtml, cupHtml } from "./liar-ui.js";
 import { describeRules as describeLiarRules, formatBid, LIAR_TOTAL_DICE } from "./liar-dice.js";
 import { duelStore, describeRules as describeCompareRules } from "./dice-duel.js";
+import { NIUNIU_RULES, explainNiuniu } from "./niuniu.js";
 import { convosFor, canOpenConvo, peerOf } from "./chat.js";
 import { getGame, inviteGame, gameAction, gameSocketUrl } from "./duel-api.js";
 import { createChatLive } from "./chat-live.js";
 import {
+  DUEL_KINDS,
   DUEL_KIND_NAMES,
   duelName,
   isMyTurn,
@@ -32,6 +34,9 @@ export function createDuelViews({ view, setChrome, go, toast, getIdentity, getTo
   let confirmOpen = false;
   let kindChoice = null;
   let renderToken = 0;
+  let shaking = false; // 妞妞: local shake animation while the roll is on its way
+  let shakeTimer = 0;
+  let rulesOpen = false;
 
   const esc = escapeHtml;
 
@@ -69,7 +74,7 @@ export function createDuelViews({ view, setChrome, go, toast, getIdentity, getTo
             (c) => `<button type="button" class="chat-row" data-duel-open="${c}">
               <span class="chat-avatar">${esc(duelName(c).slice(0, 1))}</span>
               <span class="grow"><span class="chat-row-top"><strong>${esc(duelName(c))}</strong></span>
-              <span class="chat-row-preview" data-duel-status="${c}">骰鐘吹牛・比大小</span></span>
+              <span class="chat-row-preview" data-duel-status="${c}">骰鐘吹牛・比大小・骰子妞妞</span></span>
             </button>`
           )
           .join("")}
@@ -170,7 +175,9 @@ export function createDuelViews({ view, setChrome, go, toast, getIdentity, getTo
     const g = game || { status: "none" };
     if (g.status === "invited") root.innerHTML = invitedHtml(g);
     else if (g.status === "playing" && g.kind === "liar") root.innerHTML = liarPlayingHtml(g);
+    else if (g.status === "playing" && g.kind === "niuniu") root.innerHTML = niuniuPlayingHtml(g);
     else if (g.status === "playing") root.innerHTML = comparePlayingHtml(g);
+    else if (g.status === "finished" && g.kind === "niuniu") root.innerHTML = niuniuFinishedHtml(g);
     else if (g.status === "finished") root.innerHTML = finishedHtml(g);
     else root.innerHTML = lobbyHtml(g);
     bind(root, g);
@@ -183,7 +190,9 @@ export function createDuelViews({ view, setChrome, go, toast, getIdentity, getTo
     const kind = kindChoice || duelStore.get().mode || "liar";
     const ended = g.status !== "none" ? `<p class="faint duel-ended">${esc(statusLine(g))}</p>` : "";
     const rules =
-      kind === "liar"
+      kind === "niuniu"
+        ? "每人 5 顆骰子，各自搖骰。挑 3 顆湊 10 的倍數，剩下 2 顆算牛數，比誰的牛大。"
+        : kind === "liar"
         ? "每人 5 顆骰，輪流喊「幾個幾點」，不信就喊「開」。規則和處罰照 D 的設定。"
         : getIdentity() === "D"
           ? `各擲三顆比大小（${describeCompareRules(duelStore.get())}）。`
@@ -194,8 +203,10 @@ export function createDuelViews({ view, setChrome, go, toast, getIdentity, getTo
       <div class="seg dice-mode-seg" data-seg="duelKind">
         <button type="button" data-v="liar" class="${kind === "liar" ? "on" : ""}">骰鐘吹牛</button>
         <button type="button" data-v="compare" class="${kind === "compare" ? "on" : ""}">比大小</button>
+        <button type="button" data-v="niuniu" class="${kind === "niuniu" ? "on" : ""}">骰子妞妞</button>
       </div>
       <p class="hint">${esc(rules)}</p>
+      ${kind === "niuniu" ? niuniuRulesHtml() : ""}
       <div class="game-actions"><button type="button" class="btn btn-primary btn-block" data-duel-act="invite" ${dis()}>🎲 邀請 ${esc(peer)}</button></div>
       <p class="faint">邀請會出現在你們的聊天室，對方點開就能加入。</p>`;
   }
@@ -337,9 +348,14 @@ export function createDuelViews({ view, setChrome, go, toast, getIdentity, getTo
   }
 
   function bind(root, g) {
+    root.querySelectorAll("[data-nn-rules]").forEach((d) =>
+      d.addEventListener("toggle", () => {
+        rulesOpen = d.open;
+      })
+    );
     root.querySelectorAll("[data-seg=duelKind] button").forEach((b) =>
       b.addEventListener("click", () => {
-        kindChoice = b.dataset.v === "compare" ? "compare" : "liar";
+        kindChoice = DUEL_KINDS.includes(b.dataset.v) ? b.dataset.v : "liar";
         haptic(6);
         paint();
       })
@@ -390,9 +406,103 @@ export function createDuelViews({ view, setChrome, go, toast, getIdentity, getTo
           go(`/chat/${convo}`);
           return;
         }
+        if (a === "shake") {
+          shake();
+          return;
+        }
         act(a);
       })
     );
+  }
+
+  /* ---------- 骰子妞妞 ---------- */
+  function shake() {
+    if (busy || shaking) return;
+    shaking = true;
+    haptic([10, 40, 10, 40, 18]);
+    paint();
+    const started = Date.now();
+    send(() => gameAction({ token: getToken(), convo, action: "shake" })).finally(() => {
+      // keep the shake visible for a moment even on a fast connection
+      const wait = Math.max(0, 750 - (Date.now() - started));
+      clearTimeout(shakeTimer);
+      shakeTimer = setTimeout(() => {
+        shaking = false;
+        paint();
+      }, wait);
+    });
+  }
+
+  function niuniuRulesHtml() {
+    return `<details class="nn-rules"${rulesOpen ? " open" : ""} data-nn-rules>
+        <summary>骰子妞妞怎麼玩？</summary>
+        <ol>${NIUNIU_RULES.map((r) => `<li>${esc(r)}</li>`).join("")}</ol>
+      </details>`;
+  }
+
+  /** Five dice split into the 湊10 triple and the remaining two (or plain for 豹子 / 沒牛). */
+  function niuniuHandHtml(dice, hand, { animate = false } = {}) {
+    if (!dice) return "";
+    const die = (i, cls) => {
+      const n = dice[i];
+      return liarDieHtml(n).replace('class="ldie', `class="ldie${cls ? ` ${cls}` : ""}${animate ? " nn-pop" : ""}`);
+    };
+    if (hand && hand.type === "niu") {
+      return `<div class="nn-split">
+          <div class="nn-group is-ten"><div class="nn-dice">${hand.triple.map((i) => die(i, "is-ten")).join("")}</div><span class="nn-cap">湊 10：${hand.tripleSum}</span></div>
+          <div class="nn-group is-rest"><div class="nn-dice">${hand.rest.map((i) => die(i, "is-rest")).join("")}</div><span class="nn-cap">剩 ${hand.restSum}</span></div>
+        </div>
+        <p class="nn-label"><b>${esc(hand.label)}</b><span class="faint">${esc(explainNiuniu({ ...hand, dice }))}</span></p>`;
+    }
+    return `<div class="nn-dice nn-plain">${dice.map((_, i) => die(i, hand?.type === "leopard" ? "is-leopard" : "")).join("")}</div>
+        ${hand ? `<p class="nn-label"><b>${esc(hand.label)}</b><span class="faint">${esc(explainNiuniu({ ...hand, dice }))}</span></p>` : ""}`;
+  }
+
+  function niuniuPlayingHtml(g) {
+    const opp = duelName(g.opponent);
+    const rolled = Boolean(g.myDice) && !shaking;
+    const mine = shaking
+      ? `<div class="liar-stage is-small nn-shaking">${cupHtml({ small: true, shaking: true })}</div><p class="faint nn-center">搖骰中…</p>`
+      : rolled
+        ? niuniuHandHtml(g.myDice, g.myHand, { animate: true })
+        : `<button type="button" class="btn btn-primary btn-block nn-shake-btn" data-duel-act="shake" ${dis()}>🎲 搖骰（五顆）</button>`;
+    return `
+      <div class="duel-live nn-live">
+        <p class="liar-turnbar${!rolled ? " is-mine" : ""}">${esc(shaking ? "搖骰中…" : statusLine(g))}<span class="faint">　骰子妞妞・第 ${g.roundNo} 局</span></p>
+        <section class="liar-seat is-opp"><div class="liar-seat-head"><b>${esc(opp)}</b><span class="faint">${g.oppRolled ? "已搖好，蓋著等開牌" : "還沒搖"}</span></div>
+          <div class="liar-stage is-small">${cupHtml({ small: true, shaking: !g.oppRolled })}</div></section>
+        <section class="liar-seat is-own"><div class="liar-seat-head"><b>你</b><span class="faint">${rolled ? "只有你看得到" : "輪到你"}</span></div>${mine}</section>
+        ${rolled && !g.oppRolled ? `<p class="nn-wait">等待對方搖骰…</p>` : ""}
+        ${tallyHtml(g)}
+        ${niuniuRulesHtml()}
+        <button type="button" class="btn btn-ghost btn-block duel-leave" data-duel-act="leave" ${dis()}>離開這局</button>
+      </div>`;
+  }
+
+  function niuniuFinishedHtml(g) {
+    const r = g.result || {};
+    const lines = revealLines(g);
+    const won = (who) => (r.outcome === "draw" ? "" : r.winner === who ? "is-winner" : "is-loser");
+    const badge = (who) => (r.outcome === "draw" ? "平" : r.winner === who ? "贏" : "輸");
+    return `
+      <div class="duel-live nn-live">
+        <p class="liar-turnbar is-result">${esc(statusLine(g))}<span class="faint">　骰子妞妞・第 ${g.roundNo} 局</span></p>
+        <article class="result-card prize-result duel-reveal"><div class="label">開牌</div><div class="text">${lines.map((l) => esc(l)).join("<br>")}</div></article>
+        <section class="liar-seat is-reveal ${won(g.me)}">
+          <div class="liar-seat-head"><b>你　${esc(r.myLabel || "")}</b><span class="liar-badge">${badge(g.me)}</span></div>
+          ${niuniuHandHtml(g.myDice, g.myHand, { animate: true })}
+        </section>
+        <section class="liar-seat is-reveal ${won(g.opponent)}">
+          <div class="liar-seat-head"><b>${esc(duelName(g.opponent))}　${esc(r.oppLabel || "")}</b><span class="liar-badge">${badge(g.opponent)}</span></div>
+          ${niuniuHandHtml(g.oppDice, g.oppHand, { animate: true })}
+        </section>
+        ${tallyHtml(g)}
+        <div class="game-actions">
+          <button type="button" class="btn btn-primary btn-block" data-duel-act="rematch" ${dis()}>再來一局</button>
+          <button type="button" class="btn btn-ghost btn-block" data-duel-act="close" ${dis()}>不玩了，回聊天</button>
+        </div>
+        ${niuniuRulesHtml()}
+      </div>`;
   }
 
   return { renderDuelIndex, renderDuel, leave };

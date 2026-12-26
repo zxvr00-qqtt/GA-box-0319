@@ -4,8 +4,8 @@
  */
 import { minNextBid, validateBid, formatBid } from "./liar-dice.js";
 
-export const DUEL_KINDS = Object.freeze(["liar", "compare"]);
-export const DUEL_KIND_NAMES = Object.freeze({ liar: "骰鐘吹牛", compare: "比大小" });
+export const DUEL_KINDS = Object.freeze(["liar", "compare", "niuniu"]);
+export const DUEL_KIND_NAMES = Object.freeze({ liar: "骰鐘吹牛", compare: "比大小", niuniu: "骰子妞妞" });
 const NAMES = { D: "D", greace: "GREACE", marisa: "MARISA", lisa: "LISA" };
 
 export function duelName(identity) {
@@ -22,7 +22,7 @@ export function parseChatGameText(text) {
     const kind = Object.keys(DUEL_KIND_NAMES).find((k) => DUEL_KIND_NAMES[k] === name);
     return kind ? { type: "invite", kind } : null;
   }
-  if (/^🎲 (吹牛|比大小)：/.test(s)) return { type: "result" };
+  if (/^🎲 (吹牛|比大小|妞妞)：/.test(s)) return { type: "result" };
   return null;
 }
 
@@ -60,6 +60,10 @@ export function statusLine(view) {
       return view.inviter === view.me ? `已邀請 ${opp} 玩${kind}，等對方接受…` : `${opp} 邀請你玩${kind}`;
     case "playing":
       if (view.kind === "liar") return view.turn === view.me ? "輪到你喊" : `等 ${opp} 喊…`;
+      if (view.kind === "niuniu") {
+        if (!view.myDice) return view.oppRolled ? `輪到你搖骰（${opp} 已經搖好了）` : "輪到你搖骰";
+        return view.oppRolled ? "揭曉中…" : "等待對方搖骰…";
+      }
       if (!view.myDice) return "輪到你擲骰";
       return view.oppRolled ? "揭曉中…" : `等 ${opp} 擲骰…`;
     case "finished": {
@@ -93,6 +97,7 @@ export function revealLines(view) {
     return lines;
   }
   const lines = [r.outcome === "draw" ? "平手" : `${duelName(r.winner)} 贏`, `你 ${r.myLabel}　對　${duelName(view.opponent)} ${r.oppLabel}`];
+  if (view.kind === "niuniu" && r.reason === "dice") lines.push("牛數一樣，比 5 顆骰子由大到小");
   if (view.penalty && r.loser) lines.push(`處罰（${duelName(r.loser)}）：${view.penalty}`);
   return lines;
 }

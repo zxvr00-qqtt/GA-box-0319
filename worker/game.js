@@ -1,5 +1,5 @@
 /**
- * Online dice games for two phones: 骰鐘吹牛 (liar) and 比大小 (compare).
+ * Online dice games for two phones: 骰鐘吹牛 (liar), 比大小 (compare) and 骰子妞妞 (niuniu).
  *
  * Pairs are the chat pairs: D <-> GREACE ("greace") and D <-> MARISA ("marisa").
  * One GameRoom Durable Object per pair holds the current match. The server is
@@ -8,9 +8,9 @@
  * left out until the round is revealed.
  *
  * GET    /game/:convo                 { game }   your view of the current match
- * POST   /game/:convo/invite          { kind: "liar"|"compare", options? }
+ * POST   /game/:convo/invite          { kind: "liar"|"compare"|"niuniu", options? }
  * POST   /game/:convo/action          { action, bid?, options? }
- *        actions: accept, decline, cancel, leave, bid {count,face}, open, roll, rematch
+ *        actions: accept, decline, cancel, leave, bid {count,face}, open, roll, shake, rematch
  * GET    /game/:convo/ws?token=       WebSocket; pushes { type:"state", game } on every change
  * DELETE /game/:convo                 D only: forget the pair's current match
  *
@@ -29,10 +29,12 @@ import {
   sanitizeLiarSettings,
 } from "../js/liar-dice.js";
 import { compareHands, sanitizeDuelSettings } from "../js/dice-duel.js";
+import { compareNiuniu, evaluateNiuniu } from "../js/niuniu.js";
 import { CHAT_CONVOS, canAccessConvo, postChatMessage } from "./chat.js";
 
-export const GAME_KINDS = Object.freeze(["liar", "compare"]);
-export const KIND_NAMES = Object.freeze({ liar: "骰鐘吹牛", compare: "比大小" });
+export const GAME_KINDS = Object.freeze(["liar", "compare", "niuniu"]);
+export const KIND_NAMES = Object.freeze({ liar: "骰鐘吹牛", compare: "比大小", niuniu: "骰子妞妞" });
+export const NIUNIU_DICE_COUNT = 5;
 export const INVITE_TTL_MS = 10 * 60 * 1000;
 export const IDLE_TTL_MS = 30 * 60 * 1000;
 export const COMPARE_DICE = 3;
@@ -152,6 +154,7 @@ function startRound(match, { context, random, now }) {
       hands: { D: rollHand(random), mitive: rollHand(random) },
     });
   } else {
+    // compare and niuniu: each side rolls when they press the button
     round = { dice: { D: null, mitive: null }, result: null };
   }
   return { ...match, status: "playing", round, roundNo: match.roundNo + 1, penalty: "", context: ctx, updatedAt: now, endedBy: null };
@@ -161,6 +164,10 @@ function rollThree(random) {
   return Array.from({ length: COMPARE_DICE }, () => 1 + Math.floor(random() * 6));
 }
 
+function rollFive(random) {
+  return Array.from({ length: NIUNIU_DICE_COUNT }, () => 1 + Math.floor(random() * 6));
+}
+
 /** Result line posted into the chat when a round ends. */
 export function resultLine(match) {
   if (match.kind === "liar") {
@@ -168,6 +175,10 @@ export function resultLine(match) {
     return `🎲 吹牛：${nameOf(loser)} 輸了`;
   }
   const r = match.round.result;
+  if (match.kind === "niuniu") {
+    if (!r.winner) return "🎲 妞妞：平手";
+    return `🎲 妞妞：${nameOf(identityOfSeat(otherSeat(r.winner), match.convo))} 輸了`;
+  }
   if (!r.winner) return "🎲 比大小：平手";
   return `🎲 比大小：${nameOf(identityOfSeat(otherSeat(r.winner), match.convo))} 輸了`;
 }
@@ -250,6 +261,28 @@ export function applyAction(current, { by, action, bid, options, context, random
       };
       return { match: next, line: resultLine(next) };
     }
+    case "shake": {
+      // 骰子妞妞: the server rolls your five dice; when both have rolled it judges and compares.
+      if (!playing || match.kind !== "niuniu") throw new GameError(409, "現在不能搖。");
+      if (match.round.dice[seat]) throw new GameError(409, "你已經搖過了。");
+      const dice = { ...match.round.dice, [seat]: rollFive(random) };
+      if (!dice.D || !dice.mitive) {
+        return { match: { ...match, round: { ...match.round, dice }, updatedAt: now }, line: "" };
+      }
+      const cmp = compareNiuniu(dice.D, dice.mitive);
+      const winner = cmp.outcome === "draw" ? null : cmp.outcome === "a" ? "D" : "mitive";
+      const result = { winner, reason: cmp.reason, hands: { D: cmp.a, mitive: cmp.b } };
+      const penalty = winner ? pickWeighted(match.context?.comparePenalty, random) : "";
+      const next = {
+        ...match,
+        round: { dice, result },
+        status: "finished",
+        penalty,
+        tally: winner ? addToTally(match.tally, winner) : match.tally,
+        updatedAt: now,
+      };
+      return { match: next, line: resultLine(next) };
+    }
     case "rematch": {
       if (match.status !== "finished") throw new GameError(409, "這局還沒結束。");
       const next = by === "D" && match.kind === "compare" && options ? { ...match, options: sanitizeDuelSettings(options) } : match;
@@ -258,6 +291,19 @@ export function applyAction(current, { by, action, bid, options, context, random
     default:
       throw new GameError(400, "不認得這個動作。");
   }
+}
+
+function publicHand(h) {
+  return {
+    type: h.type,
+    niu: h.niu,
+    pip: h.pip,
+    label: h.label,
+    triple: [...h.triple],
+    rest: [...h.rest],
+    tripleSum: h.tripleSum,
+    restSum: h.restSum,
+  };
 }
 
 /** What one player may see. The opponent's dice appear only once the round is revealed. */
@@ -308,6 +354,25 @@ export function viewFor(match, identity, now = Date.now()) {
         loser: who(r.loser),
         myMarks: r.marks[me],
         oppMarks: r.marks[opp],
+      };
+      view.penalty = m.penalty || "";
+    }
+  } else if (m.kind === "niuniu") {
+    view.myDice = round.dice[me] ? [...round.dice[me]] : null;
+    // your own judgement is fine to show before the reveal; it only uses your dice
+    view.myHand = round.dice[me] ? publicHand(evaluateNiuniu(round.dice[me])) : null;
+    view.oppRolled = Boolean(round.dice[opp]);
+    if (revealed && round.result) {
+      const r = round.result;
+      view.oppDice = [...round.dice[opp]];
+      view.oppHand = publicHand(r.hands[opp]);
+      view.result = {
+        outcome: r.winner ? "win" : "draw",
+        winner: r.winner ? who(r.winner) : null,
+        loser: r.winner ? who(otherSeat(r.winner)) : null,
+        reason: r.reason,
+        myLabel: r.hands[me].label,
+        oppLabel: r.hands[opp].label,
       };
       view.penalty = m.penalty || "";
     }

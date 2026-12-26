@@ -4,8 +4,8 @@
  */
 import { minNextBid, validateBid, formatBid } from "./liar-dice.js";
 
-export const DUEL_KINDS = Object.freeze(["liar", "compare", "niuniu"]);
-export const DUEL_KIND_NAMES = Object.freeze({ liar: "骰鐘吹牛", compare: "比大小", niuniu: "骰子妞妞" });
+export const DUEL_KINDS = Object.freeze(["liar", "compare", "niuniu", "poker", "yahtzee"]);
+export const DUEL_KIND_NAMES = Object.freeze({ liar: "骰鐘吹牛", compare: "比大小", niuniu: "骰子妞妞", poker: "骰子梭哈", yahtzee: "快艇骰子" });
 const NAMES = { D: "D", greace: "GREACE", marisa: "MARISA", lisa: "LISA" };
 
 export function duelName(identity) {
@@ -22,7 +22,7 @@ export function parseChatGameText(text) {
     const kind = Object.keys(DUEL_KIND_NAMES).find((k) => DUEL_KIND_NAMES[k] === name);
     return kind ? { type: "invite", kind } : null;
   }
-  if (/^🎲 (吹牛|比大小|妞妞)：/.test(s)) return { type: "result" };
+  if (/^🎲 (吹牛|比大小|妞妞|梭哈|快艇)：/.test(s)) return { type: "result" };
   return null;
 }
 
@@ -64,6 +64,15 @@ export function statusLine(view) {
         if (!view.myDice) return view.oppRolled ? `輪到你搖骰（${opp} 已經搖好了）` : "輪到你搖骰";
         return view.oppRolled ? "揭曉中…" : "等待對方搖骰…";
       }
+      if (view.kind === "poker") {
+        if (!view.myStood) return view.oppStood ? `輪到你定牌（${opp} 已經定牌了）` : "選要保留的骰子，或直接定牌";
+        return view.oppStood ? "揭曉中…" : "等待對方定牌…";
+      }
+      if (view.kind === "yahtzee") {
+        const mine = view.turn === view.me;
+        if (!view.dice) return mine ? "輪到你，按「搖骰」" : `輪到 ${opp} 搖骰…`;
+        return mine ? `輪到你（還能重搖 ${view.rollsLeft} 次）` : `${opp} 的回合…`;
+      }
       if (!view.myDice) return "輪到你擲骰";
       return view.oppRolled ? "揭曉中…" : `等 ${opp} 擲骰…`;
     case "finished": {
@@ -97,7 +106,9 @@ export function revealLines(view) {
     return lines;
   }
   const lines = [r.outcome === "draw" ? "平手" : `${duelName(r.winner)} 贏`, `你 ${r.myLabel}　對　${duelName(view.opponent)} ${r.oppLabel}`];
+  if (view.kind === "yahtzee") lines[1] = `你 ${r.myTotal} 分　對　${duelName(view.opponent)} ${r.oppTotal} 分`;
   if (view.kind === "niuniu" && r.reason === "dice") lines.push("牛數一樣，比 5 顆骰子由大到小");
+  if (view.kind === "poker" && r.myLabel && r.myLabel === r.oppLabel && r.outcome !== "draw") lines.push("牌型一樣，比點數大小");
   if (view.penalty && r.loser) lines.push(`處罰（${duelName(r.loser)}）：${view.penalty}`);
   return lines;
 }

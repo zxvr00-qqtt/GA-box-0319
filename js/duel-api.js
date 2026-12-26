@@ -20,8 +20,8 @@ export function inviteGame({ token, convo, kind, options, ...opts } = {}) {
   return call(`/game/${encodeURIComponent(convo)}/invite`, { ...opts, token, method: "POST", body: { kind, options } }).then((d) => d.game);
 }
 
-export function gameAction({ token, convo, action, bid, options, ...opts } = {}) {
-  return call(`/game/${encodeURIComponent(convo)}/action`, { ...opts, token, method: "POST", body: { action, bid, options } }).then((d) => d.game);
+export function gameAction({ token, convo, action, bid, options, move, ...opts } = {}) {
+  return call(`/game/${encodeURIComponent(convo)}/action`, { ...opts, token, method: "POST", body: { action, bid, options, move } }).then((d) => d.game);
 }
 
 export function gameSocketUrl(convo, token, workerUrl = WORKER_URL) {

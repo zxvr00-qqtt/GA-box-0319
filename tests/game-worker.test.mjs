@@ -122,7 +122,7 @@ assert(createInvite(i, { convo: "marisa", by: "D", kind: "compare", now: t0 + IN
 throwsStatus(() => applyAction(i, { by: "D", action: "accept", context: ctx, now: t0 + INVITE_TTL_MS + 1 }), 409, "expired invite cannot be accepted");
 let idle = applyAction(i, { by: "D", action: "accept", context: ctx, now: t0 + 5 }).match;
 assert(refreshMatch(idle, t0 + 5 + IDLE_TTL_MS + 1).status === "abandoned", "idle matches are abandoned");
-throwsStatus(() => createInvite(null, { convo: "greace", by: "D", kind: "poker", now: t0 }), 400, "unknown game");
+throwsStatus(() => createInvite(null, { convo: "greace", by: "D", kind: "roulette", now: t0 }), 400, "unknown game");
 
 /* ---------------- Durable Object + routes ---------------- */
 const db = new DatabaseSync(":memory:");

@@ -4491,3 +4491,44 @@ body.has-chat-color[data-chat-color-light="1"] .chat-day span {
 .nn-dice .ldie.nn-pop:nth-child(2) { animation-delay: 0.06s; }
 .nn-dice .ldie.nn-pop:nth-child(3) { animation-delay: 0.12s; }
 @media (prefers-reduced-motion: reduce) { .nn-dice .ldie.nn-pop { animation: none; } }
+
+/* v50 五款對戰選擇、骰子梭哈、快艇骰子 */
+.duel-kind-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin: 4px 0 12px; }
+.duel-kind-card { grid-column: span 2; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 62px; padding: 8px 4px; border-radius: 16px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.05); color: #e9d5ff; font: inherit; font-weight: 700; font-size: 0.95rem; white-space: nowrap; cursor: pointer; }
+.duel-kind-card:nth-child(4) { grid-column: 2 / span 2; }
+.duel-kind-card:nth-child(5) { grid-column: 4 / span 2; }
+.duel-kind-card.on { background: var(--grad); color: #1a0b16; border-color: transparent; }
+.duel-kind-ico { font-size: 1.25rem; line-height: 1.1; }
+.nn-rules li { word-break: keep-all; overflow-wrap: anywhere; line-break: strict; }
+
+.pd-dice { gap: 6px; margin-top: 6px; }
+.pd-die { display: inline-flex; flex-direction: column; align-items: center; gap: 3px; padding: 3px; border: 0; background: transparent; color: inherit; font: inherit; border-radius: 12px; }
+button.pd-die { cursor: pointer; }
+.pd-die .ldie { width: 44px; height: 44px; padding: 6px; }
+.pd-die.is-held .ldie, .pd-die .ldie.is-held { outline: 3px solid #34d399; transform: translateY(-3px); }
+.pd-die .ldie.is-group { box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.85); }
+.pd-tag { font-size: 0.68rem; color: #a89bbd; min-height: 0.9em; font-weight: 700; }
+.pd-die.is-held .pd-tag { color: #6ee7b7; }
+.pd-reroll { background: rgba(167, 139, 250, 0.18); color: #ede9fe; }
+
+.yz-stage { margin: 6px 0 4px; padding: 8px 6px; border-radius: 16px; background: rgba(255, 255, 255, 0.04); }
+.yz-dice { display: flex; justify-content: center; gap: 4px; margin-bottom: 8px; }
+.yz-dice .pd-die .ldie { width: 46px; height: 46px; }
+.yz-slot { width: 46px; height: 46px; border-radius: 10px; border: 2px dashed rgba(255, 255, 255, 0.18); margin: 3px; }
+.yz-table { margin: 8px 0; border-radius: 14px; overflow: hidden; background: rgba(255, 255, 255, 0.04); font-size: 0.86rem; }
+.yz-row { display: grid; grid-template-columns: 1fr 64px 64px; align-items: center; gap: 4px; padding: 2px 8px; min-height: 32px; border-top: 1px solid rgba(255, 255, 255, 0.05); }
+.yz-head { font-weight: 800; color: #e9d5ff; text-align: center; border-top: 0; padding-top: 6px; }
+.yz-head span:nth-child(2), .yz-head span:nth-child(3) { text-align: center; }
+.yz-name { color: #d8cbe8; white-space: nowrap; }
+.yz-sec { padding: 4px 8px 2px; font-size: 0.72rem; font-weight: 800; color: #f0abfc; letter-spacing: 0.08em; background: rgba(255, 255, 255, 0.03); }
+.yz-cell { display: flex; align-items: center; justify-content: center; min-height: 28px; border-radius: 8px; color: #8d80a3; font-weight: 700; }
+.yz-cell.is-filled { color: #fff; background: rgba(255, 255, 255, 0.07); }
+.yz-cell.is-preview { border: 1px dashed rgba(110, 231, 183, 0.7); color: #6ee7b7; background: rgba(52, 211, 153, 0.08); font: inherit; font-weight: 800; cursor: pointer; }
+.yz-cell.is-preview.is-zero { color: #a89bbd; border-color: rgba(255, 255, 255, 0.2); background: transparent; }
+.yz-cell.is-pending { background: #f472b6; color: #1a0b16; border-style: solid; }
+.yz-sum { color: #c4b5fd; font-weight: 700; }
+.yz-sum span:not(.yz-name) { text-align: center; }
+.yz-bonus { font-size: 0.78rem; }
+.yz-total { font-weight: 900; color: #fde68a; font-size: 1rem; padding: 6px 8px; }
+.yz-total span:not(.yz-name) { text-align: center; }
+.yz-total .yz-name { color: #fde68a; }

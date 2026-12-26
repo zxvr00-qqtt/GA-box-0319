@@ -1,5 +1,6 @@
 /**
- * Online dice games for two phones: 骰鐘吹牛 (liar), 比大小 (compare) and 骰子妞妞 (niuniu).
+ * Online dice games for two phones: 骰鐘吹牛 (liar), 比大小 (compare), 骰子妞妞 (niuniu),
+ * 骰子梭哈 (poker) and 快艇骰子 (yahtzee).
  *
  * Pairs are the chat pairs: D <-> GREACE ("greace") and D <-> MARISA ("marisa").
  * One GameRoom Durable Object per pair holds the current match. The server is
@@ -8,9 +9,10 @@
  * left out until the round is revealed.
  *
  * GET    /game/:convo                 { game }   your view of the current match
- * POST   /game/:convo/invite          { kind: "liar"|"compare"|"niuniu", options? }
+ * POST   /game/:convo/invite          { kind: "liar"|"compare"|"niuniu"|"poker"|"yahtzee", options? }
  * POST   /game/:convo/action          { action, bid?, options? }
- *        actions: accept, decline, cancel, leave, bid {count,face}, open, roll, shake, rematch
+ *        actions: accept, decline, cancel, leave, bid {count,face}, open, roll, shake, rematch,
+ *                 pd-reroll {hold}, pd-stand, yz-roll {hold}, yz-score {category}
  * GET    /game/:convo/ws?token=       WebSocket; pushes { type:"state", game } on every change
  * DELETE /game/:convo                 D only: forget the pair's current match
  *
@@ -30,10 +32,19 @@ import {
 } from "../js/liar-dice.js";
 import { compareHands, sanitizeDuelSettings } from "../js/dice-duel.js";
 import { compareNiuniu, evaluateNiuniu } from "../js/niuniu.js";
+import { comparePokerDice, evaluatePokerDice, normalizeHold as normalizePokerHold } from "../js/poker-dice.js";
+import {
+  CATEGORIES as YZ_CATEGORIES,
+  MAX_ROLLS as YZ_MAX_ROLLS,
+  cardTotals,
+  emptyCard,
+  normalizeHold as normalizeYzHold,
+  scoreCategory,
+} from "../js/yahtzee.js";
 import { CHAT_CONVOS, canAccessConvo, postChatMessage } from "./chat.js";
 
-export const GAME_KINDS = Object.freeze(["liar", "compare", "niuniu"]);
-export const KIND_NAMES = Object.freeze({ liar: "骰鐘吹牛", compare: "比大小", niuniu: "骰子妞妞" });
+export const GAME_KINDS = Object.freeze(["liar", "compare", "niuniu", "poker", "yahtzee"]);
+export const KIND_NAMES = Object.freeze({ liar: "骰鐘吹牛", compare: "比大小", niuniu: "骰子妞妞", poker: "骰子梭哈", yahtzee: "快艇骰子" });
 export const NIUNIU_DICE_COUNT = 5;
 export const INVITE_TTL_MS = 10 * 60 * 1000;
 export const IDLE_TTL_MS = 30 * 60 * 1000;
@@ -153,6 +164,25 @@ function startRound(match, { context, random, now }) {
       starter: match.nextStarter,
       hands: { D: rollHand(random), mitive: rollHand(random) },
     });
+  } else if (match.kind === "poker") {
+    // 骰子梭哈: the server makes the first roll for both as the round starts.
+    round = {
+      dice: { D: rollFive(random), mitive: rollFive(random) },
+      rerolled: { D: false, mitive: false },
+      stood: { D: false, mitive: false },
+      result: null,
+    };
+  } else if (match.kind === "yahtzee") {
+    round = {
+      cards: { D: emptyCard(), mitive: emptyCard() },
+      turn: match.nextStarter === "mitive" ? "mitive" : "D",
+      dice: null,
+      rolls: 0,
+      hold: [false, false, false, false, false],
+      turns: 0,
+      last: null,
+      result: null,
+    };
   } else {
     // compare and niuniu: each side rolls when they press the button
     round = { dice: { D: null, mitive: null }, result: null };
@@ -175,9 +205,10 @@ export function resultLine(match) {
     return `🎲 吹牛：${nameOf(loser)} 輸了`;
   }
   const r = match.round.result;
-  if (match.kind === "niuniu") {
-    if (!r.winner) return "🎲 妞妞：平手";
-    return `🎲 妞妞：${nameOf(identityOfSeat(otherSeat(r.winner), match.convo))} 輸了`;
+  if (match.kind === "niuniu" || match.kind === "poker" || match.kind === "yahtzee") {
+    const tag = { niuniu: "妞妞", poker: "梭哈", yahtzee: "快艇" }[match.kind];
+    if (!r.winner) return `🎲 ${tag}：平手`;
+    return `🎲 ${tag}：${nameOf(identityOfSeat(otherSeat(r.winner), match.convo))} 輸了`;
   }
   if (!r.winner) return "🎲 比大小：平手";
   return `🎲 比大小：${nameOf(identityOfSeat(otherSeat(r.winner), match.convo))} 輸了`;
@@ -187,7 +218,7 @@ export function resultLine(match) {
  * Apply one player's action. Returns { match, line } where `line` is a chat line
  * to post (or ""). Throws GameError for anything not allowed.
  */
-export function applyAction(current, { by, action, bid, options, context, random = secureRandom, now = Date.now() }) {
+export function applyAction(current, { by, action, bid, options, move, context, random = secureRandom, now = Date.now() }) {
   const match = refreshMatch(current, now);
   if (!match) throw new GameError(404, "現在沒有對戰。");
   if (by !== "D" && by !== match.convo) throw new GameError(403, "沒有權限。");
@@ -283,6 +314,120 @@ export function applyAction(current, { by, action, bid, options, context, random
       };
       return { match: next, line: resultLine(next) };
     }
+    case "pd-reroll":
+    case "pd-stand": {
+      if (!playing || match.kind !== "poker") throw new GameError(409, "現在不能這樣做。");
+      const r0 = match.round;
+      if (r0.stood[seat]) throw new GameError(409, "你已經定牌了。");
+      let dice = [...r0.dice[seat]];
+      let rerolled = r0.rerolled[seat];
+      if (action === "pd-reroll") {
+        if (rerolled) throw new GameError(409, "這一局已經重搖過了。");
+        let hold;
+        try {
+          hold = normalizePokerHold(move?.hold);
+        } catch (err) {
+          throw new GameError(400, err.message);
+        }
+        if (hold.every(Boolean)) throw new GameError(400, "沒有要重搖的骰子，直接定牌就好。");
+        dice = dice.map((v, i) => (hold[i] ? v : 1 + Math.floor(random() * 6)));
+        rerolled = true;
+      }
+      // a reroll settles the hand automatically
+      const round = {
+        ...r0,
+        dice: { ...r0.dice, [seat]: dice },
+        rerolled: { ...r0.rerolled, [seat]: rerolled },
+        stood: { ...r0.stood, [seat]: true },
+      };
+      if (!round.stood.D || !round.stood.mitive) return { match: { ...match, round, updatedAt: now }, line: "" };
+      const cmp = comparePokerDice(round.dice.D, round.dice.mitive);
+      const winner = cmp.outcome === "draw" ? null : cmp.outcome === "a" ? "D" : "mitive";
+      round.result = { winner, hands: { D: cmp.a, mitive: cmp.b } };
+      const next = {
+        ...match,
+        round,
+        status: "finished",
+        penalty: winner ? pickWeighted(match.context?.comparePenalty, random) : "",
+        tally: winner ? addToTally(match.tally, winner) : match.tally,
+        updatedAt: now,
+      };
+      return { match: next, line: resultLine(next) };
+    }
+    case "yz-roll": {
+      if (!playing || match.kind !== "yahtzee") throw new GameError(409, "現在不能搖。");
+      const r0 = match.round;
+      if (r0.turn !== seat) throw new GameError(409, "還沒輪到你。");
+      if (r0.rolls >= YZ_MAX_ROLLS) throw new GameError(409, "這一回合已經搖了 3 次。");
+      let dice;
+      if (r0.rolls === 0 || !r0.dice) {
+        dice = rollFive(random);
+      } else {
+        let hold;
+        try {
+          hold = normalizeYzHold(move?.hold);
+        } catch (err) {
+          throw new GameError(400, err.message);
+        }
+        if (hold.every(Boolean)) throw new GameError(400, "五顆都保留了，沒有要重搖的骰子。");
+        dice = r0.dice.map((v, i) => (hold[i] ? v : 1 + Math.floor(random() * 6)));
+      }
+      const round = { ...r0, dice, rolls: r0.rolls + 1, hold: [false, false, false, false, false] };
+      return { match: { ...match, round, updatedAt: now }, line: "" };
+    }
+    case "yz-hold": {
+      // share the current player's lock choice so the other phone sees it live
+      if (!playing || match.kind !== "yahtzee") throw new GameError(409, "現在不能這樣做。");
+      const r0 = match.round;
+      if (r0.turn !== seat) throw new GameError(409, "還沒輪到你。");
+      if (!r0.dice || r0.rolls === 0) throw new GameError(409, "先搖骰。");
+      let hold;
+      try {
+        hold = normalizeYzHold(move?.hold);
+      } catch (err) {
+        throw new GameError(400, err.message);
+      }
+      return { match: { ...match, round: { ...r0, hold }, updatedAt: now }, line: "" };
+    }
+    case "yz-score": {
+      if (!playing || match.kind !== "yahtzee") throw new GameError(409, "現在不能填分。");
+      const r0 = match.round;
+      if (r0.turn !== seat) throw new GameError(409, "還沒輪到你。");
+      if (!r0.dice || r0.rolls === 0) throw new GameError(409, "先搖骰才能填分。");
+      const category = String(move?.category || "");
+      if (!YZ_CATEGORIES.includes(category)) throw new GameError(400, "沒有這一格。");
+      if (r0.cards[seat][category] !== null) throw new GameError(409, "這一格已經填過了。");
+      const score = scoreCategory(category, r0.dice);
+      const cards = { ...r0.cards, [seat]: { ...r0.cards[seat], [category]: score } };
+      const totals = { D: cardTotals(cards.D), mitive: cardTotals(cards.mitive) };
+      const last = { by: seat, category, score, dice: [...r0.dice] };
+      if (totals.D.complete && totals.mitive.complete) {
+        const winner = totals.D.total === totals.mitive.total ? null : totals.D.total > totals.mitive.total ? "D" : "mitive";
+        const round = { ...r0, cards, dice: null, rolls: 0, hold: [false, false, false, false, false], turns: r0.turns + 1, last, result: { winner, totals } };
+        const next = {
+          ...match,
+          round,
+          status: "finished",
+          penalty: winner ? pickWeighted(match.context?.comparePenalty, random) : "",
+          tally: winner ? addToTally(match.tally, winner) : match.tally,
+          updatedAt: now,
+        };
+        // alternate who starts the next game
+        next.nextStarter = otherSeat(match.nextStarter === "mitive" ? "mitive" : "D");
+        return { match: next, line: resultLine(next) };
+      }
+      const round = {
+        ...r0,
+        cards,
+        turn: otherSeat(seat),
+        dice: null,
+        rolls: 0,
+        hold: [false, false, false, false, false],
+        turns: r0.turns + 1,
+        last,
+      };
+      return { match: { ...match, round, updatedAt: now }, line: "" };
+    }
     case "rematch": {
       if (match.status !== "finished") throw new GameError(409, "這局還沒結束。");
       const next = by === "D" && match.kind === "compare" && options ? { ...match, options: sanitizeDuelSettings(options) } : match;
@@ -291,6 +436,10 @@ export function applyAction(current, { by, action, bid, options, context, random
     default:
       throw new GameError(400, "不認得這個動作。");
   }
+}
+
+function publicPoker(h) {
+  return { rank: h.rank, name: h.name, groups: [...h.groups] };
 }
 
 function publicHand(h) {
@@ -376,6 +525,54 @@ export function viewFor(match, identity, now = Date.now()) {
       };
       view.penalty = m.penalty || "";
     }
+  } else if (m.kind === "poker") {
+    view.myDice = [...round.dice[me]];
+    view.myHand = publicPoker(evaluatePokerDice(round.dice[me]));
+    view.myStood = Boolean(round.stood[me]);
+    view.oppStood = Boolean(round.stood[opp]);
+    view.myRerolled = Boolean(round.rerolled[me]);
+    view.canReroll = !round.stood[me] && !round.rerolled[me];
+    if (revealed && round.result) {
+      const r = round.result;
+      view.oppDice = [...round.dice[opp]];
+      view.oppHand = publicPoker(r.hands[opp]);
+      view.result = {
+        outcome: r.winner ? "win" : "draw",
+        winner: r.winner ? who(r.winner) : null,
+        loser: r.winner ? who(otherSeat(r.winner)) : null,
+        myLabel: r.hands[me].name,
+        oppLabel: r.hands[opp].name,
+      };
+      view.penalty = m.penalty || "";
+    }
+  } else if (m.kind === "yahtzee") {
+    // Yahtzee dice are on the table: both phones see the current roll and locks.
+    const cards = round.cards;
+    view.myCard = { ...cards[me] };
+    view.oppCard = { ...cards[opp] };
+    view.myTotals = cardTotals(cards[me]);
+    view.oppTotals = cardTotals(cards[opp]);
+    view.turn = revealed ? null : who(round.turn);
+    view.turnSeat = revealed ? null : round.turn === me ? "me" : "opp";
+    view.dice = round.dice ? [...round.dice] : null;
+    view.rolls = round.rolls;
+    view.rollsLeft = YZ_MAX_ROLLS - round.rolls;
+    view.hold = [...round.hold];
+    view.turns = round.turns;
+    view.last = round.last ? { by: who(round.last.by), category: round.last.category, score: round.last.score, dice: [...round.last.dice] } : null;
+    if (revealed && round.result) {
+      const r = round.result;
+      view.result = {
+        outcome: r.winner ? "win" : "draw",
+        winner: r.winner ? who(r.winner) : null,
+        loser: r.winner ? who(otherSeat(r.winner)) : null,
+        myTotal: r.totals[me].total,
+        oppTotal: r.totals[opp].total,
+        myLabel: `${r.totals[me].total} 分`,
+        oppLabel: `${r.totals[opp].total} 分`,
+      };
+      view.penalty = m.penalty || "";
+    }
   } else {
     view.myDice = round.dice[me] ? [...round.dice[me]] : null;
     view.oppRolled = Boolean(round.dice[opp]);
@@ -446,7 +643,7 @@ export class GameRoom {
         if (body.op === "invite") {
           out = { match: createInvite(current, { convo: body.convo, by: body.by, kind: body.kind, options: body.options, now }), line: "" };
         } else {
-          out = applyAction(current, { by: body.by, action: body.op, bid: body.bid, options: body.options, context: body.context, now });
+          out = applyAction(current, { by: body.by, action: body.op, bid: body.bid, options: body.options, move: body.move, context: body.context, now });
         }
       } catch (err) {
         return reply({ error: err.message || "不行。" }, err instanceof GameError ? err.status : 500);
@@ -569,7 +766,7 @@ export async function handleGameRoutes(request, env, ctx, url, h) {
     const action = String(body.action || "");
     const needsContext = action === "accept" || action === "rematch";
     const context = needsContext ? await loadContext(env, convo) : undefined;
-    result = await act(env, convo, { op: action, by: identity, bid: body.bid, options: body.options, context });
+    result = await act(env, convo, { op: action, by: identity, bid: body.bid, options: body.options, move: body.move, context });
     if (result.status === 200 && result.data.line) {
       await postChatMessage(env, ctx, { convo, sender: identity, text: result.data.line });
     }

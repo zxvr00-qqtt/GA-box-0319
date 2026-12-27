@@ -31,7 +31,13 @@ import {
   AUTOLOCK_HIDDEN_KEY,
   AUTOLOCK_LOCKED_KEY,
   AUTOLOCK_OPTIONS,
+  autolockLabel as autolockLabelOf,
+  autolockMode,
+  autolockSeconds,
+  formatDuration,
   getAutolock,
+  parseDurationInputs,
+  splitDuration,
   locksOnHide,
   setAutolock,
   shouldLock,
@@ -1455,29 +1461,142 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("pagehide", markHidden);
 window.addEventListener("pageshow", () => checkLockOnReturn());
 
+let autolockSheetCleanup = null;
+
 function openAutolockSheet() {
   const cur = getAutolock();
+  const mode = autolockMode(cur);
+  const parts = splitDuration(autolockSeconds(cur));
+  const field = (key, label, max, value) => `
+          <label class="autolock-field">
+            <input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="${String(max).length}" autocomplete="off" enterkeyhint="done"
+              data-autolock-${key} value="${value}" aria-label="${label}" />
+            <span>${label}</span>
+          </label>`;
   modalRoot.innerHTML = `
     <div class="backdrop" data-close></div>
-    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="autolock-title" data-autolock-sheet>
+    <div class="sheet autolock-sheet" role="dialog" aria-modal="true" aria-labelledby="autolock-title" data-autolock-sheet>
       <div class="sheet-handle"></div>
       <h2 id="autolock-title">自動上鎖</h2>
       <p class="hint">離開 App 後再回來，需要輸入 PIN 才能繼續。只影響這台手機。</p>
       <div class="autolock-options" role="radiogroup">
         ${AUTOLOCK_OPTIONS.map(
-          (o) => `<button type="button" class="autolock-option${o.value === cur ? " on" : ""}" role="radio" aria-checked="${o.value === cur}" data-autolock="${o.value}">
-            <span class="grow"><strong>${escapeHtml(o.label)}</strong><span class="faint">${escapeHtml(o.hint)}</span></span>
-            <span class="autolock-check" aria-hidden="true">${o.value === cur ? "✓" : ""}</span>
+          (o) => `<button type="button" class="autolock-option${o.value === mode ? " on" : ""}" role="radio" aria-checked="${o.value === mode}" data-autolock="${o.value}">
+            <span class="grow"><strong>${escapeHtml(o.label)}</strong><span class="faint">${escapeHtml(
+              o.value === "timeout" && mode === "timeout" ? `目前：離開 ${formatDuration(autolockSeconds(cur))}後上鎖` : o.hint
+            )}</span></span>
+            <span class="autolock-check" aria-hidden="true">${o.value === mode ? "✓" : ""}</span>
           </button>`
         ).join("")}
       </div>
+      <div class="autolock-custom" data-autolock-custom ${mode === "timeout" ? "" : "hidden"}>
+        <p class="autolock-custom-title">離開多久後上鎖</p>
+        <div class="autolock-fields">
+          ${field("h", "小時", 99, parts.h)}
+          ${field("m", "分鐘", 59, parts.m)}
+          ${field("s", "秒", 59, parts.s)}
+        </div>
+        <p class="autolock-preview" data-autolock-preview></p>
+        <p class="pin-error autolock-error" data-autolock-error aria-live="polite"></p>
+        <button type="button" class="btn btn-primary btn-block" data-autolock-apply>套用</button>
+      </div>
       <button type="button" class="btn btn-ghost btn-block" data-close>完成</button>
     </div>`;
-  modalRoot.querySelectorAll("[data-close]").forEach((el) => el.addEventListener("click", closeModal));
+  const sheet = modalRoot.querySelector("[data-autolock-sheet]");
+  const custom = modalRoot.querySelector("[data-autolock-custom]");
+  const inputs = ["h", "m", "s"].map((k) => modalRoot.querySelector(`[data-autolock-${k}]`));
+  const preview = modalRoot.querySelector("[data-autolock-preview]");
+  const errorEl = modalRoot.querySelector("[data-autolock-error]");
+  const readInputs = () => parseDurationInputs(...inputs.map((i) => i.value));
+
+  const refreshPreview = () => {
+    const r = readInputs();
+    preview.textContent = r.ok ? `離開 ${formatDuration(r.seconds)}後上鎖` : "";
+    if (r.ok) errorEl.textContent = "";
+  };
+  inputs.forEach((input) => {
+    input.addEventListener("input", refreshPreview);
+    input.addEventListener("focus", () => {
+      window.setTimeout(() => input.scrollIntoView({ block: "center", behavior: "smooth" }), 250);
+    });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        applyCustom();
+      }
+    });
+  });
+  refreshPreview();
+
+  function applyCustom() {
+    const r = readInputs();
+    if (!r.ok) {
+      errorEl.textContent = r.error;
+      haptic([12, 40, 18]);
+      return;
+    }
+    setAutolock(String(r.seconds));
+    haptic(10);
+    toast(`已設定：離開 ${formatDuration(r.seconds)}後上鎖`, 2200);
+    openAutolockSheet();
+    renderHome();
+  }
+  modalRoot.querySelector("[data-autolock-apply]").addEventListener("click", applyCustom);
+
+  // Keep the sheet above the iPhone keyboard.
+  const vv = window.visualViewport;
+  autolockSheetCleanup?.();
+  const fit = () => {
+    if (!sheet.isConnected) {
+      stopFit();
+      return;
+    }
+    if (!vv) return;
+    const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+    sheet.style.bottom = `${kb}px`;
+    sheet.style.maxHeight = `${Math.max(240, vv.height - 12)}px`;
+    // Keep the inputs and 套用 inside the visible part of the sheet.
+    if (kb > 0 && inputs.includes(document.activeElement)) {
+      const apply = modalRoot.querySelector("[data-autolock-apply]");
+      const limit = sheet.getBoundingClientRect().bottom - 12;
+      const over = apply.getBoundingClientRect().bottom - limit;
+      if (over > 0) sheet.scrollTop += over;
+    }
+  };
+  vv?.addEventListener("resize", fit);
+  vv?.addEventListener("scroll", fit);
+  const stopFit = () => {
+    vv?.removeEventListener("resize", fit);
+    vv?.removeEventListener("scroll", fit);
+    if (autolockSheetCleanup === stopFit) autolockSheetCleanup = null;
+  };
+  autolockSheetCleanup = stopFit;
+  fit();
+
+  modalRoot.querySelectorAll("[data-close]").forEach((el) =>
+    el.addEventListener("click", () => {
+      stopFit();
+      closeModal();
+    })
+  );
   modalRoot.querySelectorAll("[data-autolock]").forEach((btn) =>
     btn.addEventListener("click", () => {
-      setAutolock(btn.dataset.autolock);
+      const v = btn.dataset.autolock;
       haptic(6);
+      if (v === "timeout") {
+        // only show the inputs; nothing changes until 套用
+        modalRoot.querySelectorAll("[data-autolock]").forEach((b) => {
+          const on = b === btn;
+          b.classList.toggle("on", on);
+          b.setAttribute("aria-checked", String(on));
+          b.querySelector(".autolock-check").textContent = on ? "✓" : "";
+        });
+        custom.hidden = false;
+        inputs[1].focus({ preventScroll: true });
+        return;
+      }
+      setAutolock(v);
+      stopFit();
       openAutolockSheet();
       renderHome();
     })
@@ -1485,8 +1604,7 @@ function openAutolockSheet() {
 }
 
 function autolockLabel() {
-  const cur = getAutolock();
-  return AUTOLOCK_OPTIONS.find((o) => o.value === cur)?.label || "";
+  return autolockLabelOf(getAutolock());
 }
 
 /* ---------- v51: keep push subscriptions healthy ---------- */

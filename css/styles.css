@@ -4546,3 +4546,17 @@ body.is-locked { overflow: hidden; }
 .autolock-option.on { border-color: #f472b6; background: rgba(244, 114, 182, 0.14); }
 .autolock-check { color: #f9a8d4; font-weight: 800; width: 18px; text-align: center; }
 .link-sheet .link-url { word-break: break-all; padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.06); color: #c7d2fe; font-size: 0.86rem; margin: 6px 0 12px; }
+
+/* v52 自動上鎖自訂時間 */
+.autolock-sheet { overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.autolock-custom { margin: 4px 0 14px; padding: 12px; border-radius: 16px; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.08); }
+.autolock-custom[hidden] { display: none; }
+.autolock-custom-title { margin: 0 0 8px; font-weight: 700; color: #e9d5ff; font-size: 0.92rem; }
+.autolock-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.autolock-field { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.autolock-field input { width: 100%; min-width: 0; min-height: 44px; padding: 6px 4px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.16); background: #140c1c; color: #fff; font: inherit; font-size: 18px; font-weight: 700; text-align: center; }
+.autolock-field input:focus { outline: none; border-color: #f472b6; }
+.autolock-field span { flex: none; font-size: 0.86rem; color: #d8cbe8; white-space: nowrap; }
+.autolock-preview { margin: 10px 0 0; min-height: 1.2em; text-align: center; color: #f9a8d4; font-weight: 700; font-size: 0.9rem; }
+.autolock-error { margin: 4px 0 0; min-height: 1.2em; text-align: center; }
+.autolock-custom .btn { margin-top: 8px; }

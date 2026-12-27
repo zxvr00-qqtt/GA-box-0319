@@ -244,7 +244,7 @@ assert(denied && denied.message.includes("權限"), "denied permission is explai
 
 /* ---- service worker ---- */
 const sw = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
-assert(sw.includes('"task-game-box-v51"'), "SW is v51");
+assert(sw.includes('"task-game-box-v52"'), "SW is v52");
 assert(sw.includes('addEventListener("push"') && sw.includes("活動簽到已刷新") && sw.includes(`showNotification("遊戲"`) && sw.includes('addEventListener("notificationclick"') && sw.includes("#/chat"), "SW shows a discreet notification that opens the chat");
 for (const f of ["chat.js", "chat-api.js", "chat-live.js", "chat-ui.js", "push.js"]) assert(sw.includes(`"./js/${f}"`), `${f} is precached`);
 

@@ -27,6 +27,16 @@ import { createWallpaper } from "./wallpaper.js";
 import { chatIdentity } from "./chat.js";
 import { APP_VERSION, versionLabel } from "./version.js";
 import { createServiceWorkerUpdater } from "./sw-update.js";
+import {
+  AUTOLOCK_HIDDEN_KEY,
+  AUTOLOCK_LOCKED_KEY,
+  AUTOLOCK_OPTIONS,
+  getAutolock,
+  locksOnHide,
+  setAutolock,
+  shouldLock,
+} from "./autolock.js";
+import { repairPush } from "./push.js";
 import { wishStore, wishCacheKey } from "./wishes.js";
 import { cloudListWishes } from "./cloud.js";
 import { migrateLegacyWishes, legacyWishesPending } from "./wish-sync.js";
@@ -645,6 +655,7 @@ const chatViews = createChatViews({
   getToken,
   currentRoute: () => (getRole() ? parseRoute().name : "login"),
   openWallpaper: (kind) => wallpaper.openSheet(kind),
+  copyText,
 });
 if (typeof window !== "undefined") window.__GAME_HUB_CHAT = chatViews;
 
@@ -677,6 +688,7 @@ const wishViews = createWishViews({
 });
 
 function logout() {
+  if (typeof unlock === "function") unlock();
   loginState = { role: null, digits: "", error: "", busy: false };
   chatViews.stop();
   duelViews.leave();
@@ -887,6 +899,7 @@ function renderHome() {
         </button>
         <button type="button" class="dock-btn" data-go="#/history">歷史紀錄</button>
         <button type="button" class="dock-btn" data-act="wallpaper">背景圖</button>
+        <button type="button" class="dock-btn" data-act="autolock" data-autolock-open>自動上鎖：${escapeHtml(autolockLabel())}</button>
       </div>
     </div>
     ${appVersionHtml()}`;
@@ -906,6 +919,7 @@ function renderHome() {
     handleUpdateContent();
   });
   view.querySelector("[data-act=wallpaper]")?.addEventListener("click", () => wallpaper.openSheet());
+  view.querySelector("[data-act=autolock]")?.addEventListener("click", () => openAutolockSheet());
   view.querySelector("[data-act=logout]")?.addEventListener("click", () => {
     confirm({
       title: "登出？",
@@ -1295,12 +1309,210 @@ function registerServiceWorker() {
 
 window.addEventListener("hashchange", render);
 
+
+/* ---------- v51: optional auto-lock ---------- */
+const lockRoot = document.getElementById("lock-root");
+let lockState = { digits: "", error: "", busy: false };
+let locked = false;
+
+const lsGet = (k) => {
+  try {
+    return localStorage.getItem(k);
+  } catch {
+    return null;
+  }
+};
+const lsSet = (k, v) => {
+  try {
+    if (v === null) localStorage.removeItem(k);
+    else localStorage.setItem(k, String(v));
+  } catch {
+    // ignore
+  }
+};
+
+function renderLock() {
+  if (!lockRoot) return;
+  const role = getRole();
+  const filled = lockState.digits.length;
+  const dots = Array.from({ length: 4 }, (_, i) => `<span class="pin-dot${i < filled ? " filled" : ""}"></span>`).join("");
+  const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "del"];
+  lockRoot.innerHTML = `
+    <section class="login-screen lock-screen" data-lock-screen>
+      <p class="login-kicker">已上鎖</p>
+      <h2>輸入 4 位數 PIN 解鎖</h2>
+      <p class="hint">以 ${escapeHtml(role === "D" ? "D" : "mitive")} 的 PIN 解鎖</p>
+      <div class="pin-dots${lockState.error ? " shake" : ""}">${dots}</div>
+      <p class="pin-error">${lockState.error ? escapeHtml(lockState.error) : ""}</p>
+      <div class="pin-pad">
+        ${keys
+          .map((key) =>
+            key === ""
+              ? `<span class="pin-key-spacer"></span>`
+              : key === "del"
+                ? `<button type="button" class="pin-key pin-key-del" data-lock-key="del" aria-label="刪除">⌫</button>`
+                : `<button type="button" class="pin-key" data-lock-key="${key}">${key}</button>`
+          )
+          .join("")}
+      </div>
+      <button type="button" class="btn btn-ghost lock-switch" data-lock-logout>改用其他身份登入</button>
+    </section>`;
+  lockRoot.querySelectorAll("[data-lock-key]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      if (lockState.busy) return;
+      const key = btn.dataset.lockKey;
+      lockState.error = "";
+      if (key === "del") lockState.digits = lockState.digits.slice(0, -1);
+      else if (/^\d$/.test(key) && lockState.digits.length < 4) lockState.digits += key;
+      renderLock();
+      if (lockState.digits.length === 4) window.setTimeout(submitUnlock, 40);
+    })
+  );
+  lockRoot.querySelector("[data-lock-logout]")?.addEventListener("click", () => {
+    unlock(false);
+    logout();
+  });
+}
+
+async function submitUnlock() {
+  if (!locked || lockState.busy || lockState.digits.length !== 4) return;
+  lockState.busy = true;
+  const before = chatIdentity(getRole(), getUserId());
+  let user = null;
+  let failure = "";
+  try {
+    user = await login(getRole(), lockState.digits);
+  } catch (err) {
+    failure = err?.message || "解鎖失敗，請稍後再試";
+  }
+  lockState.busy = false;
+  if (!locked) return;
+  if (!user) {
+    haptic([12, 40, 18]);
+    lockState.digits = "";
+    lockState.error = failure || "PIN 不正確，請再試一次";
+    renderLock();
+    return;
+  }
+  haptic(16);
+  const after = chatIdentity(getRole(), getUserId());
+  unlock(true);
+  if (after !== before) {
+    // Another player's PIN: switch to that player from the home screen.
+    chatViews.stop();
+    duelViews.leave();
+    applyScope();
+    chatViews.start();
+    toast(`已以 ${user.name} 登入`);
+    go("/", { replace: true });
+    render();
+  }
+}
+
+function showLock() {
+  if (!getRole() || !lockRoot) return;
+  if (locked) return;
+  locked = true;
+  lsSet(AUTOLOCK_LOCKED_KEY, "1");
+  lockState = { digits: "", error: "", busy: false };
+  renderLock();
+  lockRoot.hidden = false;
+  document.body.classList.add("is-locked");
+}
+
+function unlock() {
+  locked = false;
+  lsSet(AUTOLOCK_LOCKED_KEY, null);
+  lsSet(AUTOLOCK_HIDDEN_KEY, null);
+  if (lockRoot) {
+    lockRoot.hidden = true;
+    lockRoot.innerHTML = "";
+  }
+  document.body.classList.remove("is-locked");
+}
+
+function checkLockOnReturn() {
+  if (!getRole()) return;
+  const wasLocked = lsGet(AUTOLOCK_LOCKED_KEY) === "1";
+  if (locked) return;
+  if (shouldLock({ setting: getAutolock(), hiddenAt: lsGet(AUTOLOCK_HIDDEN_KEY), wasLocked, loggedIn: true })) showLock();
+  else lsSet(AUTOLOCK_HIDDEN_KEY, null);
+}
+
+function markHidden() {
+  if (!getRole()) return;
+  if (!lsGet(AUTOLOCK_HIDDEN_KEY)) lsSet(AUTOLOCK_HIDDEN_KEY, String(Date.now()));
+  if (locksOnHide(getAutolock())) showLock();
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) markHidden();
+  else {
+    checkLockOnReturn();
+    void maybeRepairPush();
+  }
+});
+window.addEventListener("pagehide", markHidden);
+window.addEventListener("pageshow", () => checkLockOnReturn());
+
+function openAutolockSheet() {
+  const cur = getAutolock();
+  modalRoot.innerHTML = `
+    <div class="backdrop" data-close></div>
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="autolock-title" data-autolock-sheet>
+      <div class="sheet-handle"></div>
+      <h2 id="autolock-title">自動上鎖</h2>
+      <p class="hint">離開 App 後再回來，需要輸入 PIN 才能繼續。只影響這台手機。</p>
+      <div class="autolock-options" role="radiogroup">
+        ${AUTOLOCK_OPTIONS.map(
+          (o) => `<button type="button" class="autolock-option${o.value === cur ? " on" : ""}" role="radio" aria-checked="${o.value === cur}" data-autolock="${o.value}">
+            <span class="grow"><strong>${escapeHtml(o.label)}</strong><span class="faint">${escapeHtml(o.hint)}</span></span>
+            <span class="autolock-check" aria-hidden="true">${o.value === cur ? "✓" : ""}</span>
+          </button>`
+        ).join("")}
+      </div>
+      <button type="button" class="btn btn-ghost btn-block" data-close>完成</button>
+    </div>`;
+  modalRoot.querySelectorAll("[data-close]").forEach((el) => el.addEventListener("click", closeModal));
+  modalRoot.querySelectorAll("[data-autolock]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      setAutolock(btn.dataset.autolock);
+      haptic(6);
+      openAutolockSheet();
+      renderHome();
+    })
+  );
+}
+
+function autolockLabel() {
+  const cur = getAutolock();
+  return AUTOLOCK_OPTIONS.find((o) => o.value === cur)?.label || "";
+}
+
+/* ---------- v51: keep push subscriptions healthy ---------- */
+let lastPushCheck = 0;
+let pushResetNoticed = false;
+async function maybeRepairPush({ force = false } = {}) {
+  const identity = getRole() ? chatIdentity(getRole(), getUserId()) : null;
+  if (!identity || !getToken() || locked) return;
+  const now = Date.now();
+  if (!force && now - lastPushCheck < 60_000) return;
+  lastPushCheck = now;
+  const result = await repairPush({ token: getToken(), identity });
+  if (result === "reset" && !pushResetNoticed) {
+    pushResetNoticed = true;
+    toast("通知權限已重置，請到設定重新開啟", 3200);
+  }
+}
+
 function boot() {
   // A session from before the two-player login has no token: sign in once more.
   if (getRole() && !getToken()) clearRole();
   applyScope();
   if (getRole()) chatViews.start();
   render();
+  checkLockOnReturn();
+  if (getRole()) window.setTimeout(() => void maybeRepairPush({ force: true }), 1500);
   if (getRole()) {
     void chatViews.consent.syncPending();
     void chatViews.consent.maybePrompt();

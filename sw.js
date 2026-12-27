@@ -1,4 +1,4 @@
-const CACHE = "task-game-box-v50";
+const CACHE = "task-game-box-v51";
 const ASSETS = [
   "./",
   "./index.html",
@@ -30,6 +30,7 @@ const ASSETS = [
   "./js/chat-live.js",
   "./js/chat-ui.js",
   "./js/push.js",
+  "./js/autolock.js",
   "./js/chat-keyboard.js",
   "./js/chat-time-swipe.js",
   "./js/chat-links.js",
@@ -123,8 +124,10 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // v51: icons are requested with ?v=… from index.html / the manifest; match them regardless of the query.
+  const iconRequest = url.pathname.includes("/icons/");
   event.respondWith(
-    caches.match(request).then((cached) => {
+    caches.match(request, iconRequest ? { ignoreSearch: true } : undefined).then((cached) => {
       if (cached) return cached;
       return fetch(request)
         .then((response) => {
@@ -142,8 +145,8 @@ self.addEventListener("fetch", (event) => {
 /* New-message notifications. Pushes carry no payload on purpose: the text stays discreet. */
 self.addEventListener("push", (event) => {
   event.waitUntil(
-    self.registration.showNotification("遊戲廳", {
-      body: "你有新訊息",
+    self.registration.showNotification("遊戲", {
+      body: "活動簽到已刷新",
       icon: "./icons/icon-192.png",
       badge: "./icons/icon-192.png",
       tag: "game-hub-chat",

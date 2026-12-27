@@ -1,6 +1,6 @@
 /**
  * New-message notifications (Web Push). Off by default; each person turns it on for
- * their own device. The push itself carries no text: the service worker shows 「你有新訊息」.
+ * their own device. The push itself carries no text: the service worker shows 「活動簽到已刷新」.
  */
 import { pushKey, pushSubscribe, pushUnsubscribe } from "./chat-api.js";
 
@@ -77,5 +77,37 @@ export async function disablePush({ token, identity, win = globalThis } = {}) {
     await pushUnsubscribe({ token, endpoint: sub.endpoint });
   } finally {
     await sub.unsubscribe().catch(() => {});
+  }
+}
+
+/**
+ * v51: background check that a device which turned notifications on still has its subscription.
+ * Returns one of:
+ *   "skip"        not applicable (pref off, unsupported, offline errors…)
+ *   "ok"          subscription still there (re-registered with the Worker)
+ *   "resubscribed" subscription was gone but permission is granted → silently subscribed again
+ *   "reset"       permission is no longer granted → preference cleared
+ */
+export async function repairPush({ token, identity, win = globalThis, api = { pushKey, pushSubscribe } } = {}) {
+  if (!identity || !token || !getPushPref(identity)) return "skip";
+  if (!isPushSupported(win)) return "skip";
+  const permission = win.Notification.permission;
+  if (permission !== "granted") {
+    setPushPref(identity, false);
+    return "reset";
+  }
+  try {
+    const reg = await win.navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    let status = "ok";
+    if (!sub) {
+      const key = await api.pushKey();
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(key) });
+      status = "resubscribed";
+    }
+    await api.pushSubscribe({ token, subscription: sub.toJSON() });
+    return status;
+  } catch {
+    return "skip";
   }
 }

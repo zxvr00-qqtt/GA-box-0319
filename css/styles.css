@@ -4532,3 +4532,17 @@ button.pd-die { cursor: pointer; }
 .yz-total { font-weight: 900; color: #fde68a; font-size: 1rem; padding: 6px 8px; }
 .yz-total span:not(.yz-name) { text-align: center; }
 .yz-total .yz-name { color: #fde68a; }
+
+/* v51 自動上鎖、連結選單 */
+#lock-root { position: fixed; inset: 0; z-index: 1000; overflow-y: auto; background: #100a16; padding: calc(env(safe-area-inset-top, 0px) + 28px) 18px calc(env(safe-area-inset-bottom, 0px) + 18px); }
+#lock-root[hidden] { display: none; }
+.lock-screen { max-width: 420px; margin: 0 auto; }
+.lock-switch { margin-top: 18px; }
+body.is-locked { overflow: hidden; }
+.autolock-options { display: grid; gap: 8px; margin: 10px 0 14px; }
+.autolock-option { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 12px 14px; border-radius: 14px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.05); color: inherit; font: inherit; cursor: pointer; }
+.autolock-option .grow { display: grid; gap: 2px; }
+.autolock-option .faint { font-size: 0.78rem; }
+.autolock-option.on { border-color: #f472b6; background: rgba(244, 114, 182, 0.14); }
+.autolock-check { color: #f9a8d4; font-weight: 800; width: 18px; text-align: center; }
+.link-sheet .link-url { word-break: break-all; padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.06); color: #c7d2fe; font-size: 0.86rem; margin: 6px 0 12px; }

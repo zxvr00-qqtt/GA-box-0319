@@ -25,7 +25,7 @@ import { MEDIA_LABELS } from "./media.js";
 import { createChatLive } from "./chat-live.js";
 import { attachComposeToViewport } from "./chat-keyboard.js";
 import { attachTimeReveal } from "./chat-time-swipe.js";
-import { linkifyChatText } from "./chat-links.js";
+import { handleChatLinkClick, linkifyChatText } from "./chat-links.js";
 import { parseChatGameText, DUEL_KIND_NAMES } from "./duel.js";
 import { getPushPref, enablePush, disablePush, isPushSupported, isIOS, isStandalone } from "./push.js";
 
@@ -36,7 +36,11 @@ const CHAT_ICON = `<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="
 const BELL_ICON = `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 16.5h11l-1.3-2V10a4.2 4.2 0 0 0-8.4 0v4.5l-1.3 2Z"/><path d="M10.3 19a1.8 1.8 0 0 0 3.4 0"/></svg>`;
 const UNREAD_KEY = "task-game-box-chat-unread-v1";
 
-export function createChatViews({ view, setChrome, go, toast, modalRoot, closeModal, getIdentity, getToken, currentRoute, openWallpaper }) {
+export function createChatViews({ view, setChrome, go, toast, modalRoot, closeModal, getIdentity, getToken, currentRoute, openWallpaper, copyText: chatCopyText }) {
+  // v51: chat links open a small menu instead of jumping straight out of the app.
+  view.addEventListener("click", (event) => {
+    handleChatLinkClick(event, { modalRoot, closeModal, toast, copyText: chatCopyText });
+  });
   const live = createChatLive();
   const consent = createLocationConsent({ modalRoot, getIdentity, getToken, toast, closeModal });
   const media = createChatMedia({ modalRoot, closeModal, toast, getToken, getIdentity, consent });
@@ -234,7 +238,7 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
         <div class="sheet-handle"></div>
         <h2 id="notify-title">新訊息提醒</h2>
         <label class="toggle-row">
-          <span class="grow"><strong>收到新訊息時通知我</strong><span class="faint">只會顯示「你有新訊息」，不會顯示內容。</span></span>
+          <span class="grow"><strong>收到新訊息時通知我</strong><span class="faint">只會顯示「活動簽到已刷新」，不會顯示內容。</span></span>
           <input type="checkbox" class="switch" data-notify-toggle ${on ? "checked" : ""} ${supported || on ? "" : "disabled"} />
         </label>
         <p class="hint notify-hint">iPhone 要先用 Safari 的「分享 → 加入主畫面」，再從主畫面的圖示打開 App，才能收到通知（iOS 16.4 以上）。${

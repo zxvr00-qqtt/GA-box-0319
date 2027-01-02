@@ -1013,12 +1013,13 @@ function pips(n) {
   return `<div class="pips">${Array.from({ length: 9 }, () => `<span class="pip"></span>`).join("")}</div>`;
 }
 
-function modeSwitchHtml(mode) {
+function modeSwitchHtml(mode, ui) {
+  const online = ui?.onlineDuel ? ui.onlineDuel() : true;
   return `<div class="seg dice-mode-seg" data-seg="diceMode">
       <button type="button" data-v="liar" class="${mode === "liar" ? "on" : ""}">骰鐘吹牛</button>
       <button type="button" data-v="compare" class="${mode === "compare" ? "on" : ""}">比大小</button>
     </div>
-    <button type="button" class="btn btn-ghost btn-block dice-online-btn" data-act="online-duel">🎲 連線對戰（兩支手機）</button>`;
+    ${online ? `<button type="button" class="btn btn-ghost btn-block dice-online-btn" data-act="online-duel">🎲 連線對戰（兩支手機）</button>` : ""}`;
 }
 
 function rollPips(count) {
@@ -1102,7 +1103,7 @@ function mountDice(root, ui, game) {
       escapeHtml,
       haptic,
       delay,
-      modeBarHtml: () => modeSwitchHtml("liar"),
+      modeBarHtml: () => modeSwitchHtml("liar", ui),
       bindMode: (locked) => bindMode(locked),
       stripHtml: (text) => prizeResultHtml(text, { actions: false }),
       rollHands: () => ({ D: rollPips(5), mitive: rollPips(5) }),
@@ -1183,7 +1184,7 @@ function mountDice(root, ui, game) {
     }
 
     root.innerHTML = `
-      ${modeSwitchHtml("compare")}
+      ${modeSwitchHtml("compare", ui)}
       <div class="duel-toggles">
         <label class="check-row${editable ? "" : " is-locked"}">
           <input type="checkbox" data-tog="handRank" ${duel.handRank ? "checked" : ""} ${editable ? "" : "disabled"} />

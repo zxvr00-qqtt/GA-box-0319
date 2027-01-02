@@ -4,6 +4,7 @@
  */
 import { escapeHtml, haptic } from "./games.js";
 import {
+  CHAT_CONVOS,
   convosFor,
   canOpenConvo,
   peerOf,
@@ -55,20 +56,27 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
   let detachExtras = null;
 
   /* ---------- unread ---------- */
+  // Counts cached by v52 and earlier included LISA's chat.
+  const UNREAD_SCOPE = CHAT_CONVOS.join(",");
   function cachedUnread() {
     try {
-      return Number(localStorage.getItem(`${UNREAD_KEY}:${getIdentity() || ""}`)) || 0;
+      const id = getIdentity() || "";
+      const scope = localStorage.getItem(`${UNREAD_KEY}-scope:${id}`) || "greace,marisa,lisa";
+      if (scope !== UNREAD_SCOPE) return 0;
+      return Number(localStorage.getItem(`${UNREAD_KEY}:${id}`)) || 0;
     } catch {
       return 0;
     }
   }
   function unreadTotal() {
+    if (!convosFor(getIdentity()).length) return 0;
     return summary.size ? totalUnread([...summary.values()]) : cachedUnread();
   }
   function emitUnread() {
     const n = unreadTotal();
     try {
       localStorage.setItem(`${UNREAD_KEY}:${getIdentity() || ""}`, String(n));
+      localStorage.setItem(`${UNREAD_KEY}-scope:${getIdentity() || ""}`, UNREAD_SCOPE);
     } catch {
       // ignore
     }
@@ -78,10 +86,12 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
 
   async function refreshSummary() {
     const token = getToken();
-    if (!token || !getIdentity()) return;
+    if (!token || !getIdentity() || !convosFor(getIdentity()).length) return;
     try {
       const convos = await listConvos({ token });
-      for (const c of convos) summary.set(c.id, c);
+      for (const c of convos) {
+        if (canOpenConvo(getIdentity(), c.id)) summary.set(c.id, c);
+      }
       emitUnread();
     } catch {
       // offline: keep the cached count
@@ -97,6 +107,7 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
     if (event.type === "message" && event.message) {
       const msg = event.message;
       const convo = msg.convo;
+      if (!canOpenConvo(getIdentity(), convo)) return;
       const thread = threads.get(convo);
       if (thread?.loaded) thread.messages = mergeMessages(thread.messages, [msg]);
       const sum = summary.get(convo) || { id: convo, unread: 0, myReadAt: 0, peerReadAt: 0 };
@@ -187,7 +198,7 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
   function start() {
     const identity = getIdentity();
     const token = getToken();
-    if (!identity || !token) return stop();
+    if (!identity || !token || !convosFor(identity).length) return stop();
     live.start(token, convosFor(identity));
     refreshSummary();
   }
@@ -203,8 +214,10 @@ export function createChatViews({ view, setChrome, go, toast, modalRoot, closeMo
   /* ---------- home banner ---------- */
   function bannerHtml() {
     const identity = getIdentity();
+    const mine = convosFor(identity);
+    if (!mine.length) return "";
     const n = unreadTotal();
-    const sub = identity === "D" ? "和 GREACE、MARISA、LISA 私聊" : "和 D 私聊";
+    const sub = identity === "D" ? `和 ${mine.map(nameOf).join("、")} 私聊` : "和 D 私聊";
     return `<button type="button" class="chat-banner" data-go="#/chat">
       <span class="chat-banner-icon">${CHAT_ICON}</span>
       <span class="chat-banner-text"><strong>聊天</strong><span>${escapeHtml(sub)}</span></span>

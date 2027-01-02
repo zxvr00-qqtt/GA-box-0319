@@ -22,9 +22,9 @@ import { KUJI_STATE_KEY, kujiStateStore } from "./kuji.js";
 import { createWishViews, wishBannerHtml } from "./wishes-ui.js";
 import { createChatViews } from "./chat-ui.js";
 import { createDuelViews } from "./duel-ui.js";
-import { renderLocationLog } from "./location-consent.js";
+import { renderLocationLog, isConsentPlayer } from "./location-consent.js";
 import { createWallpaper } from "./wallpaper.js";
-import { chatIdentity } from "./chat.js";
+import { chatIdentity, convosFor } from "./chat.js";
 import { APP_VERSION, versionLabel } from "./version.js";
 import { createServiceWorkerUpdater } from "./sw-update.js";
 import {
@@ -905,6 +905,12 @@ function renderHome() {
         </button>
         <button type="button" class="dock-btn" data-go="#/history">歷史紀錄</button>
         <button type="button" class="dock-btn" data-act="wallpaper">背景圖</button>
+        ${
+          // Location consent used to be changed from the chat settings; keep it reachable without a chat.
+          isConsentPlayer(chatIdentity(role, getUserId())) && !convosFor(chatIdentity(role, getUserId())).length
+            ? `<button type="button" class="dock-btn" data-act="location-consent">位置權限</button>`
+            : ""
+        }
         <button type="button" class="dock-btn" data-act="autolock" data-autolock-open>自動上鎖：${escapeHtml(autolockLabel())}</button>
       </div>
     </div>
@@ -925,6 +931,9 @@ function renderHome() {
     handleUpdateContent();
   });
   view.querySelector("[data-act=wallpaper]")?.addEventListener("click", () => wallpaper.openSheet());
+  view.querySelector("[data-act=location-consent]")?.addEventListener("click", () => {
+    void chatViews.consent.maybePrompt({ force: true });
+  });
   view.querySelector("[data-act=autolock]")?.addEventListener("click", () => openAutolockSheet());
   view.querySelector("[data-act=logout]")?.addEventListener("click", () => {
     confirm({
@@ -1214,6 +1223,7 @@ function renderGame(id) {
   skipGamePicker = false;
   mountGame(id, view, {
     openSettings: () => openSettings(id),
+    onlineDuel: () => convosFor(chatIdentity(getRole(), getUserId())).length > 0,
     confirm,
     toast,
     copyResult: (entry) => copyText(formatResultCopy(entry)),
@@ -1612,7 +1622,7 @@ let lastPushCheck = 0;
 let pushResetNoticed = false;
 async function maybeRepairPush({ force = false } = {}) {
   const identity = getRole() ? chatIdentity(getRole(), getUserId()) : null;
-  if (!identity || !getToken() || locked) return;
+  if (!identity || !getToken() || locked || !convosFor(identity).length) return;
   const now = Date.now();
   if (!force && now - lastPushCheck < 60_000) return;
   lastPushCheck = now;

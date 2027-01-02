@@ -208,7 +208,7 @@ console.log("players tests ok");
   const { WALLPAPER_IDENTITIES } = await import("../worker/wallpaper.js");
   assert(PLAYER_IDS.includes("lisa") && clientPlayers.find((p) => p.id === "lisa")?.name === "LISA", "client knows LISA");
   assert(workerPlayers.lisa?.name === "LISA" && workerPlayers.lisa?.secret === "LISA_PIN", "worker knows LISA and her secret name");
-  assert(CHAT_CONVOS.includes("lisa") && convosFor("D").includes("lisa") && convosFor("lisa").join() === "lisa", "LISA has her own D chat");
+  assert(!CHAT_CONVOS.includes("lisa") && !convosFor("D").includes("lisa") && convosFor("lisa").length === 0, "v53: LISA has no D chat");
   assert(!canOpenConvo("lisa", "greace") && !canOpenConvo("greace", "lisa") && !canOpenConvo("marisa", "lisa"), "players cannot open LISA's chat, nor she theirs");
   assert(nameOf("lisa") === "LISA", "LISA display name");
   assert(isConsentPlayer("lisa") && CONSENT_PLAYERS.length === 3, "LISA gets the location question");

@@ -102,7 +102,7 @@ D 改完並同步到雲端後：
 
 ## 重新部署 Worker 要注意
 
-- 上傳的模組：`worker/index.js`、`worker/chat.js`、`worker/consent.js`、`worker/game.js`（把 `../js/` 的 import 改成 `./`），加上 `js/liar-dice.js`、`js/dice-duel.js`。
+- 上傳的模組：`worker/index.js`、`worker/chat.js`、`worker/consent.js`、`worker/game.js`（把 `../js/` 的 import 改成 `./`），加上 `js/liar-dice.js`、`js/dice-duel.js`、`js/chat.js`（開放聊天的玩家名單只在這裡；Worker 的 chat.js 同名，上傳時改名）。
 - metadata 用 `keep_bindings: ['secret_text']` 保留所有 secret，綁定列出 `DB`（D1）、`CHAT`（ChatRoom）、`GAME`（GameRoom）、`MEDIA`（R2 bucket `game-hub-media`）。
 - Durable Object migration 已經做到 `v2`（v1 = ChatRoom，v2 = GameRoom），之後一般部署不要再帶 migrations；新增類別才用 `old_tag: 'v2'`。
 - D1 的 v34 migration（`worker/migrations/0003_media_location.sql`）已經套用過，不要重跑。

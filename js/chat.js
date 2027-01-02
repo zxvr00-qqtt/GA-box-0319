@@ -2,14 +2,18 @@
  * Chat helpers with no DOM: who talks to whom, Taipei time labels, merging pages.
  * Conversations are named after the player: "greace" is D <-> GREACE.
  */
-export const CHAT_CONVOS = Object.freeze(["greace", "marisa", "lisa"]);
+// v53: players who have a chat with D. Shared with the Worker.
+// To restore LISA's chat, add "lisa" back here and deploy both the Worker and the site.
+// Disabling a chat never deletes its stored messages or media.
+export const CHAT_CONVOS = Object.freeze(["greace", "marisa"]);
 export const CHAT_NAMES = Object.freeze({ D: "D", greace: "GREACE", marisa: "MARISA", lisa: "LISA" });
 export const MAX_CHAT_TEXT = 1000;
 
 /** The signed-in identity: "D", or the player id. */
 export function chatIdentity(role, userId) {
   if (role === "D") return "D";
-  return CHAT_CONVOS.includes(userId) ? userId : null;
+  // Identity stays valid for every player (location consent, wallpapers), even without chat.
+  return userId !== "D" && Object.prototype.hasOwnProperty.call(CHAT_NAMES, userId || "") ? userId : null;
 }
 
 export function convosFor(identity) {

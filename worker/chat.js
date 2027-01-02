@@ -27,7 +27,10 @@
  * and sent one position. Nothing here (or anywhere) tracks anyone.
  */
 
-export const CHAT_CONVOS = Object.freeze(["greace", "marisa", "lisa"]);
+import { CHAT_CONVOS as ENABLED_CHATS, CHAT_NAMES } from "../js/chat.js";
+
+// The list of enabled chats lives in js/chat.js so the app and the Worker always agree.
+export const CHAT_CONVOS = ENABLED_CHATS;
 export const MAX_CHAT_TEXT = 1000;
 const PAGE_DEFAULT = 30;
 const PAGE_MAX = 100;
@@ -229,6 +232,8 @@ export async function vapidAuthorization(env, endpoint, now = Date.now()) {
 
 /** Send a payload-less push to every device of `identity`. Dead subscriptions are removed. */
 export async function sendPushTo(env, identity, { fetchImpl = fetch } = {}) {
+  // Every push here is a chat notification: skip players whose chat is disabled.
+  if (identity !== "D" && !CHAT_CONVOS.includes(identity)) return [];
   if (!env.VAPID_PRIVATE_JWK || !env.VAPID_PUBLIC) return [];
   const { results } = await env.DB.prepare("SELECT endpoint FROM push_subs WHERE identity = ?").bind(identity).all();
   const out = [];
@@ -453,6 +458,7 @@ async function handleMediaGet(request, env, h, convo, id) {
  * their invite and result lines.
  */
 export async function postChatMessage(env, ctx, { id, convo, sender, text, now = Date.now(), kind = "text", meta = null }) {
+  if (!CHAT_CONVOS.includes(convo)) throw new Error("This chat is disabled.");
   const msgId = id || `m_${now.toString(36)}${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`;
   const metaJson = meta ? JSON.stringify(meta) : null;
   await env.DB.prepare("INSERT INTO chat_messages (id, convo, sender, text, created_at, kind, meta) VALUES (?, ?, ?, ?, ?, ?, ?)")
@@ -543,8 +549,17 @@ export async function handleChatRoutes(request, env, ctx, url, h) {
   if (who.response) return who.response;
   const identity = who.identity;
 
+  // Disabled chats are closed to everyone, including stale clients. Stored data is kept.
+  const closed = /^\/chat\/([a-z]+)\/(messages|read|media)(?:\/.*)?$/.exec(path);
+  if (closed && closed[1] !== "D" && Object.prototype.hasOwnProperty.call(CHAT_NAMES, closed[1]) && !CHAT_CONVOS.includes(closed[1])) {
+    return h.json(request, { error: "這個聊天室已關閉。" }, 403);
+  }
+
   if (path === "/chat/convos" && method === "GET") return handleConvos(request, env, h, identity);
-  if (path === "/push/subscribe" && method === "POST") return handleSubscribe(request, env, h, identity);
+  if (path === "/push/subscribe" && method === "POST") {
+    if (identity !== "D" && !CHAT_CONVOS.includes(identity)) return h.json(request, { error: "這個聊天室已關閉。" }, 403);
+    return handleSubscribe(request, env, h, identity);
+  }
   if (path === "/push/subscribe" && method === "DELETE") return handleUnsubscribe(request, env, h, identity);
   if (path === "/push/test" && method === "POST") {
     const results = await sendPushTo(env, identity);
